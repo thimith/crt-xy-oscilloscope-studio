@@ -74,3 +74,18 @@ test('ParamModulator applies per-link sensitivity scaling finely (<1x) and ampli
   mod.setChannelEnabled('headPitchAxis', true);
   assert.equal(mod.evaluateState(baseState, { headPitchAxis: 1.0, jawOpen: 0.25 }, bounds).tiltX, 40);
 });
+
+test('ParamModulator smooth option damps step noise progressively across frames', () => {
+  const mod = new ParamModulator(createMockStorage());
+  mod.assignLink('audioWarp', 'jawOpen', { amount: 1.0, sensitivity: 1.0, smooth: 0.8 });
+
+  const baseState = { audioWarp: 0 };
+  const bounds = { audioWarp: { min: 0, max: 1, integer: false } };
+
+  // Seed filter at 0, then apply sudden noise spike to 1.0
+  assert.equal(mod.evaluateState(baseState, { jawOpen: 0 }, bounds, 1 / 60).audioWarp, 0);
+  const firstStep = mod.evaluateState(baseState, { jawOpen: 1.0 }, bounds, 1 / 60).audioWarp;
+  const secondStep = mod.evaluateState(baseState, { jawOpen: 1.0 }, bounds, 1 / 60).audioWarp;
+  assert.ok(firstStep > 0 && firstStep < 0.2, `Expected strong noise damping on first frame, got ${firstStep}`);
+  assert.ok(secondStep > firstStep && secondStep < 0.4, `Expected smooth monotonic rise, got ${secondStep}`);
+});

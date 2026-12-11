@@ -266,10 +266,13 @@ const dom = {
   ctxCloseBtn: document.getElementById('ctxCloseBtn'),
   ctxSearchInput: document.getElementById('ctxSearchInput'),
   ctxTargetSelect: document.getElementById('ctxTargetSelect'),
+  ctxJumpTabBtn: document.getElementById('ctxJumpTabBtn'),
   ctxDepthSlider: document.getElementById('ctxDepthSlider'),
   ctxDepthVal: document.getElementById('ctxDepthVal'),
   ctxSensitivitySlider: document.getElementById('ctxSensitivitySlider'),
   ctxSensitivityVal: document.getElementById('ctxSensitivityVal'),
+  ctxSmoothSlider: document.getElementById('ctxSmoothSlider'),
+  ctxSmoothVal: document.getElementById('ctxSmoothVal'),
   ctxInvertToggle: document.getElementById('ctxInvertToggle'),
   ctxAssignBtn: document.getElementById('ctxAssignBtn'),
   ctxUnlinkBtn: document.getElementById('ctxUnlinkBtn'),
@@ -528,7 +531,8 @@ function renderEqButtons() {
       state.eqHighGain = preset.eqHighGain;
       state.eqLowHz = preset.eqLowHz;
       state.eqHighHz = preset.eqHighHz;
-      syncAllControlsFromState();
+      attachShiftPrecisionSliders(document);
+  syncAllControlsFromState();
       showBanner(`EQ Applied: ${preset.label}`);
     });
     dom.eqPresetButtons.appendChild(btn);
@@ -621,6 +625,7 @@ function applyPreset(preset, { silent = false } = {}) {
     refreshModulationBadges();
   }
   state.activePresetId = preset.id;
+  attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   rebuildTargetGeometry();
   if (!silent) showBanner(`Loaded Patch: ${preset.name}`);
@@ -888,6 +893,7 @@ function buildSliderMetadata() {
     sliderBounds[key] = { min, max, integer };
 
     const rowEl = el.closest('.slider-row');
+    const tabName = rowEl?.closest('.tab-pane')?.dataset.pane || '';
     const headSpan = rowEl?.querySelector('.slider-head span');
     const label = headSpan ? headSpan.textContent.trim() : key;
     let badgeEl = rowEl?.querySelector('.mod-badge') || null;
@@ -907,12 +913,14 @@ function buildSliderMetadata() {
       headSpan.appendChild(badgeEl);
     }
 
-    // Compact DAW-style inline modulation impact & sensitivity controls directly inside each parameter card
+    // Compact DAW-style inline modulation impact, sensitivity & smooth controls directly inside each parameter card
     let modStripEl = null;
     let impactSliderEl = null;
     let impactValEl = null;
     let sensSliderEl = null;
     let sensValEl = null;
+    let smoothSliderEl = null;
+    let smoothValEl = null;
     let modToggleBtn = null;
     if (rowEl) {
       modStripEl = document.createElement('div');
@@ -922,7 +930,7 @@ function buildSliderMetadata() {
       impDial.className = 'param-mod-dial';
       impDial.title = 'Impact on this parameter (drag small e.g. +10% for subtle movement even on huge body motion; double-click to reset)';
       const impLbl = document.createElement('span');
-      impLbl.textContent = 'Impact';
+      impLbl.textContent = 'Imp';
       impactSliderEl = document.createElement('input');
       impactSliderEl.type = 'range';
       impactSliderEl.min = '-1.5';
@@ -984,6 +992,39 @@ function buildSliderMetadata() {
       sensDial.appendChild(sensSliderEl);
       sensDial.appendChild(sensValEl);
 
+      const smoothDial = document.createElement('label');
+      smoothDial.className = 'param-mod-dial';
+      smoothDial.title = 'Signal Noise Smoothing (0% = instant raw; higher = smooth jitter removal; double-click to reset 25%)';
+      const smoothLbl = document.createElement('span');
+      smoothLbl.textContent = 'Smth';
+      smoothSliderEl = document.createElement('input');
+      smoothSliderEl.type = 'range';
+      smoothSliderEl.min = '0';
+      smoothSliderEl.max = '0.95';
+      smoothSliderEl.step = '0.05';
+      smoothSliderEl.value = '0.25';
+      smoothSliderEl.ariaLabel = `${label} Smoothing`;
+      smoothValEl = document.createElement('output');
+      smoothValEl.textContent = '25%';
+      smoothSliderEl.addEventListener('input', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.smooth = Number(smoothSliderEl.value);
+        smoothValEl.textContent = `${Math.round(cfg.smooth * 100)}%`;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      smoothSliderEl.addEventListener('dblclick', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.smooth = 0.25;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      smoothDial.appendChild(smoothLbl);
+      smoothDial.appendChild(smoothSliderEl);
+      smoothDial.appendChild(smoothValEl);
+
       modToggleBtn = document.createElement('button');
       modToggleBtn.type = 'button';
       modToggleBtn.className = 'btn btn-xs btn-accent';
@@ -998,6 +1039,7 @@ function buildSliderMetadata() {
 
       modStripEl.appendChild(impDial);
       modStripEl.appendChild(sensDial);
+      modStripEl.appendChild(smoothDial);
       modStripEl.appendChild(modToggleBtn);
       rowEl.appendChild(modStripEl);
     }
@@ -1005,6 +1047,7 @@ function buildSliderMetadata() {
     sliderMetaMap.set(key, {
       paramKey: key,
       label,
+      tabName,
       sliderId,
       outId,
       rowEl,
@@ -1014,6 +1057,8 @@ function buildSliderMetadata() {
       impactValEl,
       sensSliderEl,
       sensValEl,
+      smoothSliderEl,
+      smoothValEl,
       modToggleBtn,
       fmt,
       el
@@ -1206,6 +1251,7 @@ function refreshModulationBadges() {
       if (link) {
         const amt = Number(link.amount ?? 0.75);
         const sens = Number(link.sensitivity ?? 1.0);
+        const smth = Number(link.smooth ?? 0.25);
         if (meta.impactSliderEl && Number(meta.impactSliderEl.value) !== amt) {
           meta.impactSliderEl.value = String(amt);
         }
@@ -1218,10 +1264,17 @@ function refreshModulationBadges() {
         if (meta.sensValEl) {
           meta.sensValEl.textContent = `${sens.toFixed(2)}x`;
         }
+        if (meta.smoothSliderEl && Number(meta.smoothSliderEl.value) !== smth) {
+          meta.smoothSliderEl.value = String(smth);
+        }
+        if (meta.smoothValEl) {
+          meta.smoothValEl.textContent = `${Math.round(smth * 100)}%`;
+        }
         if (meta.modToggleBtn) {
           meta.modToggleBtn.textContent = isActive ? 'ON' : 'OFF';
           meta.modToggleBtn.classList.toggle('btn-accent', isActive);
-          meta.modToggleBtn.classList.toggle('btn-secondary', !isActive);
+          meta.modToggleBtn.classList.toggle('btn-danger-off', !isActive);
+          meta.modToggleBtn.classList.remove('btn-secondary');
         }
       }
     }
@@ -1287,7 +1340,7 @@ function refreshModulationBadges() {
     actions.className = 'row-actions';
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
-    toggleBtn.className = `btn btn-xs ${isEnabled ? 'btn-accent' : 'btn-secondary'}`;
+    toggleBtn.className = `btn btn-xs ${isEnabled ? 'btn-accent' : 'btn-danger-off'}`;
     toggleBtn.textContent = isEnabled ? 'ON' : 'OFF';
     toggleBtn.title = 'Turn automation ON or OFF temporarily without unlinking';
     toggleBtn.addEventListener('click', () => {
@@ -1313,6 +1366,40 @@ function refreshModulationBadges() {
   }
 }
 
+let contextJumpTarget = null;
+
+function updateContextJumpButton() {
+  if (!dom.ctxJumpTabBtn || !contextTarget) return;
+  const val = dom.ctxTargetSelect.value;
+  contextJumpTarget = null;
+  if (!val) {
+    dom.ctxJumpTabBtn.classList.add('hidden');
+    return;
+  }
+
+  if (contextTarget.mode === 'assign-channel-to-param') {
+    const chLinks = modulator.getLinksForChannel(val);
+    const chEntry = channelDomMap.get(val);
+    if (chLinks.length > 0 && chEntry) {
+      contextJumpTarget = { tab: 'face', el: chEntry.rowEl, label: 'Face/Body' };
+      dom.ctxJumpTabBtn.textContent = 'Go to Face/Body Slider →';
+      dom.ctxJumpTabBtn.classList.remove('hidden');
+      return;
+    }
+  } else {
+    const meta = sliderMetaMap.get(val);
+    const link = modulator.getLink(val);
+    if (link && meta && meta.tabName) {
+      const cap = meta.tabName.charAt(0).toUpperCase() + meta.tabName.slice(1);
+      contextJumpTarget = { tab: meta.tabName, el: meta.rowEl, label: cap };
+      dom.ctxJumpTabBtn.textContent = `Go to ${cap} Tab (${meta.label}) →`;
+      dom.ctxJumpTabBtn.classList.remove('hidden');
+      return;
+    }
+  }
+  dom.ctxJumpTabBtn.classList.add('hidden');
+}
+
 function populateContextTargetOptions() {
   if (!contextTarget) return;
   const q = (dom.ctxSearchInput.value || '').trim().toLowerCase();
@@ -1324,9 +1411,12 @@ function populateContextTargetOptions() {
       if (q && !ch.label.toLowerCase().includes(q) && !ch.id.toLowerCase().includes(q) && !ch.category.toLowerCase().includes(q)) {
         continue;
       }
+      const chLinks = modulator.getLinksForChannel(ch.id);
       const opt = document.createElement('option');
       opt.value = ch.id;
-      opt.textContent = `[${ch.category.toUpperCase()}] ${ch.label}`;
+      const suffix = chLinks.length > 0 ? ` ★ [${chLinks.length} linked]` : '';
+      opt.textContent = `[${ch.category.toUpperCase()}] ${ch.label}${suffix}`;
+      if (chLinks.length > 0) opt.className = 'is-assigned-opt';
       if (existing && existing.channelId === ch.id) opt.selected = true;
       dom.ctxTargetSelect.appendChild(opt);
     }
@@ -1336,13 +1426,18 @@ function populateContextTargetOptions() {
       if (q && !meta.label.toLowerCase().includes(q) && !meta.paramKey.toLowerCase().includes(q)) {
         continue;
       }
+      const link = modulator.getLink(meta.paramKey);
       const opt = document.createElement('option');
       opt.value = meta.paramKey;
-      opt.textContent = meta.label;
+      const driver = link ? resolveTrackingChannel(link.channelId) : null;
+      const tabTag = meta.tabName ? `[${meta.tabName.toUpperCase()}] ` : '';
+      opt.textContent = link ? `${tabTag}${meta.label} ⚡ (${driver ? driver.label : link.channelId})` : `${tabTag}${meta.label}`;
+      if (link) opt.className = 'is-assigned-opt';
       if (existingLinks.some((l) => l.paramKey === meta.paramKey)) opt.selected = true;
       dom.ctxTargetSelect.appendChild(opt);
     }
   }
+  updateContextJumpButton();
 }
 
 let detachedCamWin = null;
@@ -1364,6 +1459,7 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
     dom.ctxMenuSubtitle.textContent = 'Choose a Head, Body, or Facial movement driver:';
     dom.ctxDepthSlider.value = String(existing ? existing.amount : 0.75);
     if (dom.ctxSensitivitySlider) dom.ctxSensitivitySlider.value = String(existing?.sensitivity ?? 1.0);
+    if (dom.ctxSmoothSlider) dom.ctxSmoothSlider.value = String(existing?.smooth ?? 0.25);
     dom.ctxInvertToggle.checked = Boolean(existing?.invert);
     dom.ctxUnlinkBtn.classList.toggle('hidden', !existing);
   } else {
@@ -1373,6 +1469,7 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
     dom.ctxMenuSubtitle.textContent = 'Choose the Oscilloscope parameter to drive:';
     dom.ctxDepthSlider.value = String(existing ? existing.amount : 0.75);
     if (dom.ctxSensitivitySlider) dom.ctxSensitivitySlider.value = String(existing?.sensitivity ?? 1.0);
+    if (dom.ctxSmoothSlider) dom.ctxSmoothSlider.value = String(existing?.smooth ?? 0.25);
     dom.ctxInvertToggle.checked = Boolean(existing?.invert);
     dom.ctxUnlinkBtn.classList.toggle('hidden', !existing);
   }
@@ -1380,6 +1477,9 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
   dom.ctxDepthVal.textContent = `${dVal >= 0 ? '+' : ''}${dVal.toFixed(2)}`;
   if (dom.ctxSensitivitySlider && dom.ctxSensitivityVal) {
     dom.ctxSensitivityVal.textContent = `${Number(dom.ctxSensitivitySlider.value).toFixed(2)}x`;
+  }
+  if (dom.ctxSmoothSlider && dom.ctxSmoothVal) {
+    dom.ctxSmoothVal.textContent = `${Math.round(Number(dom.ctxSmoothSlider.value) * 100)}%`;
   }
 
   populateContextTargetOptions();
@@ -1496,6 +1596,7 @@ function randomizeGnarly() {
   state.monochrome = p.id === 'silver-bw';
   state.activePresetId = '';
 
+  attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   rebuildTargetGeometry();
   showBanner('Gnarly Distortion Patch Randomized');
@@ -1547,6 +1648,7 @@ function zeroAllDistortions() {
   state.synthCrush = 0.0;
   state.lfo1Amount = 0.0;
   state.lfo2Amount = 0.0;
+  attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   showBanner('Zeroed all distortions & motion');
 }
@@ -1831,7 +1933,8 @@ function initUI() {
     state.bgColor = p.bgColor;
     state.gridColor = p.glowColor;
     state.monochrome = p.id === 'silver-bw';
-    syncAllControlsFromState();
+    attachShiftPrecisionSliders(document);
+  syncAllControlsFromState();
   });
   dom.coreColorPicker.addEventListener('input', () => {
     state.coreColor = dom.coreColorPicker.value;
@@ -2371,6 +2474,7 @@ function initUI() {
         closeSliderContextMenu();
       }
     });
+    attachShiftPrecisionSliders(pop.document);
     pop.addEventListener('beforeunload', () => dockDetachedSlidersBack());
     if (dom.detachSlidersBtn) dom.detachSlidersBtn.textContent = 'Dock Sliders Window';
     showBanner('66 Face & Body Sliders opened in separate resizable window');
@@ -2489,6 +2593,36 @@ function initUI() {
   // Right-click menu controls
   dom.ctxCloseBtn.addEventListener('click', closeSliderContextMenu);
   dom.ctxSearchInput.addEventListener('input', populateContextTargetOptions);
+  dom.ctxTargetSelect.addEventListener('change', updateContextJumpButton);
+  if (dom.ctxJumpTabBtn) {
+    dom.ctxJumpTabBtn.addEventListener('click', () => {
+      if (!contextJumpTarget) return;
+      const { tab, el } = contextJumpTarget;
+      // Switch active rack tab cleanly and restore rack if collapsed
+      if (dom.mainWorkspace?.classList.contains('rack-collapsed')) {
+        dom.mainWorkspace.classList.remove('rack-collapsed');
+        if (dom.toggleRackBtn) {
+          dom.toggleRackBtn.textContent = 'Hide Rack';
+          dom.toggleRackBtn.classList.remove('btn-accent');
+        }
+      }
+      if (tab !== 'face' && !dom.facePopoutModal.classList.contains('hidden')) {
+        setFacePopoutOpen(false);
+      }
+      const tabs = Array.from(document.querySelectorAll('.rack-tab'));
+      const panes = Array.from(document.querySelectorAll('.tab-pane'));
+      tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
+      panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === tab));
+      closeSliderContextMenu();
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.remove('jump-flash');
+        void el.offsetWidth;
+        el.classList.add('jump-flash');
+      }
+      window.focus();
+    });
+  }
   dom.ctxDepthSlider.addEventListener('input', () => {
     const d = Number(dom.ctxDepthSlider.value);
     dom.ctxDepthVal.textContent = `${d >= 0 ? '+' : ''}${d.toFixed(2)}`;
@@ -2502,6 +2636,15 @@ function initUI() {
       dom.ctxSensitivityVal.textContent = '1.00x';
     });
   }
+  if (dom.ctxSmoothSlider && dom.ctxSmoothVal) {
+    dom.ctxSmoothSlider.addEventListener('input', () => {
+      dom.ctxSmoothVal.textContent = `${Math.round(Number(dom.ctxSmoothSlider.value) * 100)}%`;
+    });
+    dom.ctxSmoothSlider.addEventListener('dblclick', () => {
+      dom.ctxSmoothSlider.value = '0.25';
+      dom.ctxSmoothVal.textContent = '25%';
+    });
+  }
 
   const applyContextAssignment = () => {
     if (!contextTarget) return;
@@ -2509,15 +2652,16 @@ function initUI() {
     if (!chosenVal) return;
     const amount = Number(dom.ctxDepthSlider.value) || 0.75;
     const sensitivity = dom.ctxSensitivitySlider ? Number(dom.ctxSensitivitySlider.value) || 1.0 : 1.0;
+    const smooth = dom.ctxSmoothSlider ? Number(dom.ctxSmoothSlider.value) : 0.25;
     const invert = dom.ctxInvertToggle.checked;
 
     if (contextTarget.mode === 'assign-channel-to-param') {
-      modulator.assignLink(contextTarget.paramKey, chosenVal, { amount, sensitivity, invert });
+      modulator.assignLink(contextTarget.paramKey, chosenVal, { amount, sensitivity, smooth, invert });
       const ch = resolveTrackingChannel(chosenVal);
       const meta = sliderMetaMap.get(contextTarget.paramKey);
       showBanner(`Linked ${ch ? ch.label : chosenVal} → ${meta ? meta.label : contextTarget.paramKey} (${sensitivity.toFixed(2)}x)`);
     } else {
-      modulator.assignLink(chosenVal, contextTarget.channelId, { amount, sensitivity, invert });
+      modulator.assignLink(chosenVal, contextTarget.channelId, { amount, sensitivity, smooth, invert });
       const ch = resolveTrackingChannel(contextTarget.channelId);
       const meta = sliderMetaMap.get(chosenVal);
       showBanner(`Linked ${ch ? ch.label : contextTarget.channelId} → ${meta ? meta.label : chosenVal} (${sensitivity.toFixed(2)}x)`);
@@ -2554,6 +2698,7 @@ function initUI() {
   }
   window.addEventListener('resize', syncCanvasSizes);
   syncCanvasSizes();
+  attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   renderUserPresetList();
   rebuildTargetGeometry();
@@ -2614,6 +2759,93 @@ function initUI() {
       showBanner(`Track Ready (Paused): ${saved.name}`);
     }
   });
+}
+
+function attachShiftPrecisionSliders(doc) {
+  if (!doc || doc.__shiftPrecisionBound) return;
+  doc.__shiftPrecisionBound = true;
+  let activeDrag = null;
+  const win = doc.defaultView || window;
+
+  const restoreStep = (drag) => {
+    if (!drag || !drag.el) return;
+    if (drag.origStep === '') drag.el.removeAttribute('step');
+    else drag.el.step = drag.origStep;
+  };
+
+  const cleanup = () => {
+    if (!activeDrag) return;
+    restoreStep(activeDrag);
+    activeDrag = null;
+  };
+
+  doc.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.button !== 0 || !e.target || e.target.tagName !== 'INPUT' || e.target.type !== 'range') return;
+      const el = e.target;
+      const min = Number(el.min || 0);
+      const max = Number(el.max || 1);
+      const rect = el.getBoundingClientRect();
+      const origStep = el.getAttribute('step') ?? '';
+      const rawStepNum = Number(origStep || 1);
+      const isInt = origStep !== 'any' && rawStepNum >= 1 && Number.isInteger(rawStepNum) && Number.isInteger(min) && Number.isInteger(max);
+      activeDrag = {
+        el,
+        min,
+        max,
+        width: Math.max(40, rect.width || 120),
+        origStep,
+        isInt,
+        shiftMode: Boolean(e.shiftKey),
+        lastX: e.clientX,
+        preciseVal: Number(el.value)
+      };
+      if (e.shiftKey) {
+        e.preventDefault();
+        el.step = 'any';
+        el.setPointerCapture?.(e.pointerId);
+      }
+    },
+    true
+  );
+
+  win.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!activeDrag) return;
+      const { el, min, max, width, isInt } = activeDrag;
+      if (e.shiftKey && !activeDrag.shiftMode) {
+        activeDrag.shiftMode = true;
+        activeDrag.preciseVal = Number(el.value);
+        activeDrag.lastX = e.clientX;
+        el.step = 'any';
+      } else if (!e.shiftKey && activeDrag.shiftMode) {
+        activeDrag.shiftMode = false;
+        restoreStep(activeDrag);
+      }
+
+      if (activeDrag.shiftMode) {
+        e.preventDefault();
+        const dx = e.clientX - activeDrag.lastX;
+        activeDrag.lastX = e.clientX;
+        const deltaVal = (dx / width) * (max - min) * 0.1; // 10x slower fine drag!
+        activeDrag.preciseVal = Math.max(min, Math.min(max, activeDrag.preciseVal + deltaVal));
+        const nextDisplay = isInt ? Math.round(activeDrag.preciseVal) : activeDrag.preciseVal;
+        if (Number(el.value) !== nextDisplay) {
+          el.value = String(nextDisplay);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      } else {
+        activeDrag.lastX = e.clientX;
+        activeDrag.preciseVal = Number(el.value);
+      }
+    },
+    true
+  );
+
+  win.addEventListener('pointerup', cleanup, true);
+  win.addEventListener('pointercancel', cleanup, true);
 }
 
 initUI();
@@ -2692,7 +2924,7 @@ function frame(nowMs) {
       break;
     }
   }
-  const runtimeState = hasLinks ? modulator.evaluateState(state, trackingSignals, sliderBounds) : state;
+  const runtimeState = hasLinks ? modulator.evaluateState(state, trackingSignals, sliderBounds, rawDt) : state;
   if (hasLinks) {
     syncAudioEngineFromState(runtimeState);
     for (const paramKey in modulator.links) {
