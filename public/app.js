@@ -23,6 +23,11 @@ import {
   compileMeshToScopeTarget
 } from './objLoader3d.js';
 import {
+  parseGlbScene,
+  compileGlbSceneToScopeTarget,
+  updateGlbScopeTargetPositions
+} from './glbLoader.js';
+import {
   formatParamBoxValue,
   clampParamDecimals,
   stepNumericInputText
@@ -47,6 +52,10 @@ const state = {
   targetId: 'sacred-flower',
   uploadedImage: null, // { width, height, rgba, name }
   uploadedObj: null,   // { mesh, name }
+  uploadedGlb: null,   // { scene, name }
+  glbClipIdx: 0,
+  glbAnimPlaying: true,
+  glbSpeed: 1.0,
   meshSampleMode: 'wireframe',
   traceMode: 'edges',
   maxPoints: 6000,
@@ -231,6 +240,14 @@ const dom = {
 
   imageFileInput: document.getElementById('imageFileInput'),
   objFileInput: document.getElementById('objFileInput'),
+  glbAnimControls: document.getElementById('glbAnimControls'),
+  glbAnimToggleBtn: document.getElementById('glbAnimToggleBtn'),
+  glbClipSelect: document.getElementById('glbClipSelect'),
+  presetConfirmModal: document.getElementById('presetConfirmModal'),
+  presetConfirmTitle: document.getElementById('presetConfirmTitle'),
+  presetConfirmMsg: document.getElementById('presetConfirmMsg'),
+  presetConfirmCancelBtn: document.getElementById('presetConfirmCancelBtn'),
+  presetConfirmOkBtn: document.getElementById('presetConfirmOkBtn'),
   clearImageBtn: document.getElementById('clearImageBtn'),
   targetSelect: document.getElementById('targetSelect'),
   meshSampleModeSelect: document.getElementById('meshSampleModeSelect'),
@@ -358,7 +375,12 @@ function populateSelect(selectEl, items, value) {
 }
 
 function rebuildTargetGeometry() {
-  if (state.uploadedObj && state.targetId === '__uploaded_obj__') {
+  if (state.uploadedGlb && state.targetId === '__uploaded_glb__') {
+    activeTarget = compileGlbSceneToScopeTarget(state.uploadedGlb.scene, {
+      maxPoints: state.maxPoints,
+      meshSampleMode: state.meshSampleMode
+    });
+  } else if (state.uploadedObj && state.targetId === '__uploaded_obj__') {
     activeTarget = compileMeshToScopeTarget(state.uploadedObj.mesh, {
       maxPoints: state.maxPoints,
       meshSampleMode: state.meshSampleMode
@@ -392,11 +414,13 @@ function redrawGraticule(renderState = state) {
   const w = dom.graticuleCanvas.width;
   const h = dom.graticuleCanvas.height;
   const imgLabel =
-    state.uploadedObj && state.targetId === '__uploaded_obj__'
-      ? '3D-OBJ'
-      : state.uploadedImage && state.targetId === '__uploaded__'
-        ? 'CUSTOM'
-        : state.targetId.toUpperCase();
+    state.uploadedGlb && state.targetId === '__uploaded_glb__'
+      ? '3D-GLB'
+      : state.uploadedObj && state.targetId === '__uploaded_obj__'
+        ? '3D-OBJ'
+        : state.uploadedImage && state.targetId === '__uploaded__'
+          ? 'CUSTOM'
+          : state.targetId.toUpperCase();
   renderGraticule(graticuleCtx, w, h, {
     gridStyle: renderState.gridStyle,
     gridOpacity: renderState.gridOpacity,
@@ -500,7 +524,8 @@ const sliderSpecs = [
   ['bgVideoScaleSlider', 'bgVideoScaleVal', 'bgVideoScale', (v) => `${Number(v).toFixed(2)}x`],
   ['bgVideoXSlider', 'bgVideoXVal', 'bgVideoX', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
   ['bgVideoYSlider', 'bgVideoYVal', 'bgVideoY', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
-  ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => `${Math.round(Number(v) * 100)}%`]
+  ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => `${Math.round(Number(v) * 100)}%`],
+  ['glbSpeedSlider', 'glbSpeedVal', 'glbSpeed', (v) => `${Number(v).toFixed(2)}x`]
 ];
 
 function syncAudioEngineFromState(s = state) {
@@ -675,8 +700,13 @@ function applyPreset(preset, { silent = false } = {}) {
       if (volumeLockKeys.has(key)) {
         continue;
       }
-      // Preserve active custom uploaded image or 3D OBJ unless preset wants to switch
-      if (key === 'targetId' && ((state.uploadedImage && state.targetId === '__uploaded__') || (state.uploadedObj && state.targetId === '__uploaded_obj__'))) {
+      // Preserve active custom uploaded image, 3D OBJ, or animated GLB unless preset overrides
+      if (
+        key === 'targetId' &&
+        ((state.uploadedImage && state.targetId === '__uploaded__') ||
+          (state.uploadedObj && state.targetId === '__uploaded_obj__') ||
+          (state.uploadedGlb && state.targetId === '__uploaded_glb__'))
+      ) {
         continue;
       }
       // Never lose or clobber user's loaded audio file or live mic/system feed when switching presets
@@ -745,6 +775,35 @@ function renderFactoryPresetList() {
   }
 }
 
+let activeConfirmResolver = null;
+function requestPresetConfirm({ title = 'Confirm Action', message = 'Are you sure?', okLabel = 'Confirm', danger = false } = {}) {
+  if (!dom.presetConfirmModal) return Promise.resolve(true);
+  if (activeConfirmResolver) {
+    activeConfirmResolver(false);
+    activeConfirmResolver = null;
+  }
+  dom.presetConfirmTitle.textContent = title;
+  dom.presetConfirmMsg.textContent = message;
+  dom.presetConfirmOkBtn.textContent = okLabel;
+  dom.presetConfirmOkBtn.classList.toggle('btn-danger-off', Boolean(danger));
+  dom.presetConfirmOkBtn.classList.toggle('btn-accent', !danger);
+  dom.presetConfirmModal.classList.remove('hidden');
+  dom.presetConfirmOkBtn.focus({ preventScroll: true });
+
+  return new Promise((resolve) => {
+    activeConfirmResolver = resolve;
+  });
+}
+
+function resolvePresetConfirm(accepted) {
+  dom.presetConfirmModal?.classList.add('hidden');
+  if (activeConfirmResolver) {
+    const fn = activeConfirmResolver;
+    activeConfirmResolver = null;
+    fn(Boolean(accepted));
+  }
+}
+
 function renderUserPresetList() {
   dom.userPresetList.innerHTML = '';
   const customs = presetStore.getAll().filter((p) => !p.factory);
@@ -799,7 +858,14 @@ function renderUserPresetList() {
     updateBtn.className = 'btn btn-secondary btn-xs';
     updateBtn.title = 'Overwrite with current settings';
     updateBtn.textContent = 'Update';
-    updateBtn.addEventListener('click', () => {
+    updateBtn.addEventListener('click', async () => {
+      const ok = await requestPresetConfirm({
+        title: 'Confirm Preset Update',
+        message: `Overwrite preset "${preset.name}" with current studio settings?`,
+        okLabel: 'Overwrite',
+        danger: false
+      });
+      if (!ok) return;
       const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
       presetStore.saveUserPreset(preset.name, state, preset.hotkey || '', links);
       saveDesktopConfig();
@@ -811,11 +877,19 @@ function renderUserPresetList() {
     delBtn.type = 'button';
     delBtn.className = 'btn btn-secondary btn-xs';
     delBtn.textContent = 'Del';
-    delBtn.addEventListener('click', () => {
+    delBtn.addEventListener('click', async () => {
+      const ok = await requestPresetConfirm({
+        title: 'Confirm Delete Preset',
+        message: `Delete saved preset "${preset.name}"? This cannot be undone.`,
+        okLabel: 'Delete',
+        danger: true
+      });
+      if (!ok) return;
       presetStore.deleteUserPreset(preset.id);
       saveDesktopConfig();
       renderUserPresetList();
       renderFactoryPresetList();
+      showBanner(`Deleted Patch: ${preset.name}`);
     });
 
     row.appendChild(loadBtn);
@@ -852,12 +926,65 @@ async function handleImageFile(file) {
   }
 }
 
+function syncGlbAnimationControls() {
+  const glb = state.uploadedGlb;
+  const active = Boolean(glb && state.targetId === '__uploaded_glb__');
+  if (!dom.glbAnimControls) return;
+  dom.glbAnimControls.classList.toggle('hidden', !active || glb.scene.animations.length === 0);
+  if (!active || glb.scene.animations.length === 0) return;
+
+  if (dom.glbClipSelect) {
+    dom.glbClipSelect.innerHTML = '';
+    for (const anim of glb.scene.animations) {
+      const opt = document.createElement('option');
+      opt.value = String(anim.id);
+      opt.textContent = `${anim.name} (${anim.duration.toFixed(1)}s)`;
+      dom.glbClipSelect.appendChild(opt);
+    }
+    dom.glbClipSelect.value = String(state.glbClipIdx ?? 0);
+  }
+  if (dom.glbAnimToggleBtn) {
+    dom.glbAnimToggleBtn.textContent = state.glbAnimPlaying ? 'Pause Anim' : 'Play Anim';
+    dom.glbAnimToggleBtn.classList.toggle('btn-accent', Boolean(state.glbAnimPlaying));
+  }
+}
+
 async function handleObjFile(file) {
   if (!file) return;
+  const name = file.name || 'model';
+  if (/\.(glb|gltf)$/i.test(name)) {
+    try {
+      const data = /\.gltf$/i.test(name) ? await file.text() : await file.arrayBuffer();
+      const scene = parseGlbScene(data);
+      state.uploadedGlb = { scene, name };
+      state.glbClipIdx = 0;
+      state.glbAnimPlaying = true;
+      glbAnimPhaseSec = 0;
+      if (!dom.targetSelect.querySelector('option[value="__uploaded_glb__"]')) {
+        const opt = document.createElement('option');
+        opt.value = '__uploaded_glb__';
+        opt.textContent = `Custom 3D .GLB: ${name}`;
+        dom.targetSelect.prepend(opt);
+      } else {
+        dom.targetSelect.querySelector('option[value="__uploaded_glb__"]').textContent = `Custom 3D .GLB: ${name}`;
+      }
+      state.targetId = '__uploaded_glb__';
+      dom.targetSelect.value = '__uploaded_glb__';
+      const animNote = scene.animations.length > 0 ? ` · ${scene.animations.length} clip(s)` : ' · static mesh';
+      dom.uploadedImageBadge.textContent = `3D GLB: ${name} (${scene.verticesCount}v / ${scene.edges.length}e${animNote})`;
+      syncGlbAnimationControls();
+      rebuildTargetGeometry();
+      redrawGraticule();
+      showBanner(`GLB 3D Mapped: ${name}${animNote}`);
+    } catch (err) {
+      showBanner(err?.message || '3D .GLB parse failed', 4000);
+    }
+    return;
+  }
   try {
     const text = await file.text();
     const mesh = parseObjText(text);
-    state.uploadedObj = { mesh, name: file.name || 'model.obj' };
+    state.uploadedObj = { mesh, name };
     if (!dom.targetSelect.querySelector('option[value="__uploaded_obj__"]')) {
       const opt = document.createElement('option');
       opt.value = '__uploaded_obj__';
@@ -869,6 +996,7 @@ async function handleObjFile(file) {
     state.targetId = '__uploaded_obj__';
     dom.targetSelect.value = '__uploaded_obj__';
     dom.uploadedImageBadge.textContent = `3D OBJ: ${state.uploadedObj.name} (${mesh.vertices.length}v / ${mesh.edges.length}e)`;
+    syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
     showBanner(`3D Mesh Mapped: ${state.uploadedObj.name}`);
@@ -1974,18 +2102,31 @@ function initUI() {
   dom.clearImageBtn.addEventListener('click', () => {
     state.uploadedImage = null;
     state.uploadedObj = null;
+    state.uploadedGlb = null;
     dom.targetSelect.querySelector('option[value="__uploaded__"]')?.remove();
     dom.targetSelect.querySelector('option[value="__uploaded_obj__"]')?.remove();
+    dom.targetSelect.querySelector('option[value="__uploaded_glb__"]')?.remove();
     state.targetId = 'sacred-flower';
     dom.targetSelect.value = state.targetId;
     dom.uploadedImageBadge.textContent = 'Built-in procedural target active';
+    syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
   });
   dom.targetSelect.addEventListener('change', () => {
     state.targetId = dom.targetSelect.value;
+    syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
+  });
+  dom.glbAnimToggleBtn?.addEventListener('click', () => {
+    state.glbAnimPlaying = !state.glbAnimPlaying;
+    syncGlbAnimationControls();
+    showBanner(state.glbAnimPlaying ? 'GLB Animation Playing' : 'GLB Animation Paused');
+  });
+  dom.glbClipSelect?.addEventListener('change', () => {
+    state.glbClipIdx = Number(dom.glbClipSelect.value) || 0;
+    glbAnimPhaseSec = 0;
   });
   dom.meshSampleModeSelect.addEventListener('change', () => {
     state.meshSampleMode = dom.meshSampleModeSelect.value;
@@ -2290,9 +2431,30 @@ function initUI() {
     showBanner(state.eqHearFiltered ? 'Hearing Isolated EQ Band' : 'Hearing Full Unfiltered Mix');
   });
 
-  dom.savePresetBtn.addEventListener('click', () => {
+  dom.presetConfirmCancelBtn?.addEventListener('click', () => resolvePresetConfirm(false));
+  dom.presetConfirmOkBtn?.addEventListener('click', () => resolvePresetConfirm(true));
+  dom.presetConfirmModal?.addEventListener('click', (e) => {
+    if (e.target === dom.presetConfirmModal) resolvePresetConfirm(false);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dom.presetConfirmModal && !dom.presetConfirmModal.classList.contains('hidden')) {
+      resolvePresetConfirm(false);
+    }
+  });
+
+  dom.savePresetBtn.addEventListener('click', async () => {
     const name = dom.presetNameInput.value.trim();
     if (!name) return;
+    const exists = presetStore.userPresets.some((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (exists) {
+      const ok = await requestPresetConfirm({
+        title: 'Confirm Preset Update',
+        message: `A preset named "${name}" already exists. Overwrite it with current settings?`,
+        okLabel: 'Overwrite',
+        danger: false
+      });
+      if (!ok) return;
+    }
     const hotkey = dom.presetHotkeyInput?.value || '';
     const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
     presetStore.saveUserPreset(name, state, hotkey, links);
@@ -2301,7 +2463,7 @@ function initUI() {
     if (dom.presetHotkeyInput) dom.presetHotkeyInput.value = '';
     renderUserPresetList();
     dom.crtBezel.focus({ preventScroll: true });
-    showBanner(`Saved Patch: ${name}`);
+    showBanner(`${exists ? 'Updated' : 'Saved'} Patch: ${name}`);
   });
 
   dom.exportPresetsBtn.addEventListener('click', () => {
@@ -2530,7 +2692,7 @@ function initUI() {
     if (!file) return;
     if (file.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|webm)$/i.test(file.name)) {
       handleAudioFile(file);
-    } else if (/\.obj$/i.test(file.name)) {
+    } else if (/\.(obj|glb|gltf)$/i.test(file.name)) {
       handleObjFile(file);
     } else if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
       handleImageFile(file);
@@ -3215,6 +3377,7 @@ let lastFaceDomSync = 0;
 let lastHudDomSync = 0;
 let lastVertexUi = -1;
 let beamPhase = 0;
+let glbAnimPhaseSec = 0;
 let prevGridModHash = '';
 let lastRenderSnapshot = null;
 const outSpot = { active: false, x: 0, y: 0 };
@@ -3299,6 +3462,19 @@ function frame(nowMs) {
   if ((modulator.getLink('gridOpacity') || modulator.getLink('gridDivisions')) && gridHash !== prevGridModHash) {
     prevGridModHash = gridHash;
     redrawGraticule(runtimeState);
+  }
+
+  // Real-time animated .GLB mesh update (transform hierarchy, skeletal skinning, morph targets)
+  if (
+    state.uploadedGlb &&
+    state.targetId === '__uploaded_glb__' &&
+    state.uploadedGlb.scene.animations.length > 0 &&
+    activeTarget?._sampleVA
+  ) {
+    if (state.glbAnimPlaying) {
+      glbAnimPhaseSec += rawDt * (Number(runtimeState.glbSpeed) ?? 1.0);
+    }
+    updateGlbScopeTargetPositions(state.uploadedGlb.scene, activeTarget, state.glbClipIdx || 0, glbAnimPhaseSec);
   }
 
   // Continuous high-kHz Analog Sweep (500..100k) OR Sub-stepped phosphor sweep

@@ -87,7 +87,7 @@
               <canvas id="scopeCanvas"></canvas>
               <canvas id="graticuleCanvas"></canvas>
               <div id="dropOverlay" class="drop-overlay hidden">
-                <div class="drop-card">DROP IMAGE (.PNG/.JPG), 3D (.OBJ), OR AUDIO (.WAV/.MP3/.OGG)</div>
+                <div class="drop-card">DROP IMAGE (.PNG/.JPG), 3D (.OBJ/.GLB), OR AUDIO (.WAV/.MP3/.OGG)</div>
               </div>
               <div id="bannerMsg" class="status-banner hidden"></div>
             </div>
@@ -295,15 +295,15 @@
             <!-- TAB 2: IMAGE & 3D OBJ -->
             <section class="tab-pane" data-pane="image">
               <div class="card">
-                <h2>Image &amp; 3D .OBJ Vectorizer</h2>
+                <h2>Image, 3D .OBJ &amp; Animated .GLB</h2>
                 <div class="row-actions">
                   <label class="btn btn-accent file-label">
                     Plug Image
                     <input id="imageFileInput" type="file" accept="image/*" hidden />
                   </label>
                   <label class="btn btn-accent file-label">
-                    Load 3D .OBJ
-                    <input id="objFileInput" type="file" accept=".obj,text/plain" hidden />
+                    Load 3D .OBJ/.GLB
+                    <input id="objFileInput" type="file" accept=".obj,.glb,.gltf,model/gltf-binary,model/gltf+json,text/plain" hidden />
                   </label>
                   <button id="clearImageBtn" class="btn btn-secondary" type="button">Reset</button>
                 </div>
@@ -313,6 +313,17 @@
                   <select id="targetSelect"></select>
                 </label>
                 <div id="uploadedImageBadge" class="mono-hint">Built-in procedural target active</div>
+
+                <div id="glbAnimControls" class="glb-anim-card hidden">
+                  <div class="row-actions">
+                    <button id="glbAnimToggleBtn" class="btn btn-accent btn-xs" type="button">Pause Anim</button>
+                    <select id="glbClipSelect" aria-label="GLB Animation Clip" style="flex:1;"></select>
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>GLB Animation Speed</span><output id="glbSpeedVal">1.00x</output></div>
+                    <input id="glbSpeedSlider" type="range" min="-2.5" max="2.5" step="0.05" value="1.0" />
+                  </div>
+                </div>
 
                 <label class="field-row">
                   <span>3D .OBJ Point Mapping Mode</span>
@@ -785,6 +796,18 @@
       <div class="row-actions">
         <button id="ctxAssignBtn" class="btn btn-accent" type="button" style="flex:1;">Assign Link</button>
         <button id="ctxUnlinkBtn" class="btn btn-secondary" type="button">Unlink</button>
+      </div>
+    </div>
+
+    <!-- PRESET UPDATE / DELETE CONFIRMATION MODAL -->
+    <div id="presetConfirmModal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="presetConfirmTitle">
+      <div class="confirm-dialog">
+        <h3 id="presetConfirmTitle">Confirm Action</h3>
+        <p id="presetConfirmMsg">Are you sure?</p>
+        <div class="row-actions" style="justify-content:flex-end;">
+          <button id="presetConfirmCancelBtn" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="presetConfirmOkBtn" class="btn btn-accent" type="button">Confirm</button>
+        </div>
       </div>
     </div>
 
