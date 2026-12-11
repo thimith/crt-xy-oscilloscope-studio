@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CRT-XY // Clean Projector Output</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        color: #d8f3e3;
+        font-family: 'Inter', system-ui, sans-serif;
+      }
+      body.idle-cursor {
+        cursor: none;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        object-fit: contain;
+        background: #000000;
+      }
+      .stage-hud {
+        position: fixed;
+        top: 12px;
+        right: 14px;
+        z-index: 20;
+        display: flex;
+        gap: 6px;
+        padding: 6px 8px;
+        border-radius: 8px;
+        background: rgba(11, 15, 20, 0.84);
+        border: 1px solid rgba(32, 242, 139, 0.35);
+        opacity: 0;
+        transition: opacity 180ms ease;
+      }
+      body:not(.idle-cursor) .stage-hud,
+      .stage-hud:hover {
+        opacity: 1;
+      }
+      .hud-btn {
+        background: #141b22;
+        color: #d8f3e3;
+        border: 1px solid #2b3844;
+        border-radius: 5px;
+        padding: 4px 8px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .hud-btn.active {
+        border-color: #20f28b;
+        color: #20f28b;
+      }
+      .hud-btn.blackout {
+        border-color: #ff4764;
+        color: #ff99a8;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="projCanvas"></canvas>
+    <div class="stage-hud" id="stageHud">
+      <button type="button" class="hud-btn" id="btnGrid" title="Toggle Graticule Overlay (G)">Grid: OFF</button>
+      <button type="button" class="hud-btn" id="btnBlackout" title="Stage Blackout (B)">Blackout</button>
+      <button type="button" class="hud-btn" id="btnMonitor" title="Send Fullscreen to External Monitor (M)">Next Monitor</button>
+      <button type="button" class="hud-btn" id="btnFs" title="Toggle Fullscreen (F)">Fullscreen</button>
+    </div>
+
+    <script>
+      const canvas = document.getElementById('projCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      const btnGrid = document.getElementById('btnGrid');
+      const btnBlackout = document.getElementById('btnBlackout');
+      const btnMonitor = document.getElementById('btnMonitor');
+      const btnFs = document.getElementById('btnFs');
+
+      let showGrid = false;
+      let blackout = false;
+      let cursorTimer = null;
+
+      function wakeHud() {
+        document.body.classList.remove('idle-cursor');
+        clearTimeout(cursorTimer);
+        cursorTimer = setTimeout(() => document.body.classList.add('idle-cursor'), 2200);
+      }
+      window.addEventListener('pointermove', wakeHud);
+      window.addEventListener('keydown', wakeHud);
+      wakeHud();
+
+      function syncSize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(320, Math.round(window.innerWidth * dpr));
+        const h = Math.max(240, Math.round(window.innerHeight * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+      }
+      window.addEventListener('resize', syncSize);
+      syncSize();
+
+      function toggleGrid() {
+        showGrid = !showGrid;
+        btnGrid.textContent = showGrid ? 'Grid: ON' : 'Grid: OFF';
+        btnGrid.classList.toggle('active', showGrid);
+      }
+
+      function toggleBlackout() {
+        blackout = !blackout;
+        btnBlackout.textContent = blackout ? 'BLACKOUT ON' : 'Blackout';
+        btnBlackout.classList.toggle('blackout', blackout);
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      }
+
+      btnGrid.addEventListener('click', toggleGrid);
+      btnBlackout.addEventListener('click', toggleBlackout);
+      btnFs.addEventListener('click', toggleFullscreen);
+      btnMonitor.addEventListener('click', () => {
+        if (window.crtDesktop?.moveProjectorToExternalDisplay) {
+          window.crtDesktop.moveProjectorToExternalDisplay();
+        } else {
+          toggleFullscreen();
+        }
+      });
+      if (!window.crtDesktop?.isElectron) {
+        btnMonitor.style.display = 'none';
+      }
+
+      canvas.addEventListener('dblclick', toggleFullscreen);
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'g') toggleGrid();
+        else if (k === 'b') toggleBlackout();
+        else if (k === 'f') toggleFullscreen();
+        else if (k === 'm' && window.crtDesktop?.moveProjectorToExternalDisplay) {
+          window.crtDesktop.moveProjectorToExternalDisplay();
+        }
+      });
+
+      function tick() {
+        requestAnimationFrame(tick);
+        if (blackout) {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+        const op = window.opener;
+        if (!op || op.closed) return;
+        const srcScope = op.document.getElementById('scopeCanvas');
+        if (!srcScope || srcScope.width < 2 || srcScope.height < 2) return;
+
+        // Aspect-preserving contain blit directly in GPU compositor memory
+        const cw = canvas.width;
+        const ch = canvas.height;
+        const scale = Math.min(cw / srcScope.width, ch / srcScope.height);
+        const dw = Math.round(srcScope.width * scale);
+        const dh = Math.round(srcScope.height * scale);
+        const dx = Math.floor((cw - dw) * 0.5);
+        const dy = Math.floor((ch - dh) * 0.5);
+
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(srcScope, dx, dy, dw, dh);
+
+        if (showGrid) {
+          const srcGrid = op.document.getElementById('graticuleCanvas');
+          if (srcGrid && srcGrid.width > 1) {
+            ctx.drawImage(srcGrid, dx, dy, dw, dh);
+          }
+        }
+      }
+      requestAnimationFrame(tick);
+    </script>
+  </body>
+</html>

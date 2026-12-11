@@ -1,0 +1,218 @@
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, ipcMain, Menu, screen, session } from 'electron';
+import { startScopeServer } from '../server.mjs';
+import { initDesktopUpdater } from './updater.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
+
+// Pro VJ flags: never throttle WebGL/Audio/Camera loops across multi-monitor or unfocused decks
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+let mainWindow = null;
+let projectorWindow = null;
+let serverHandle = null;
+let updaterApi = null;
+
+function sendToMain(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function getSecondaryDisplay() {
+  const displays = screen.getAllDisplays();
+  if (displays.length <= 1) return null;
+  const primaryId = screen.getPrimaryDisplay().id;
+  return displays.find((d) => d.id !== primaryId) || displays[1];
+}
+
+function configurePermissions() {
+  const ses = session.defaultSession;
+  if (!ses) return;
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    const allowed = ['media', 'midi', 'midiSysex', 'display-capture', 'fullscreen', 'window-management'];
+    callback(allowed.includes(permission));
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => {
+    const allowed = ['media', 'midi', 'midiSysex', 'fullscreen'];
+    return allowed.includes(permission);
+  });
+}
+
+function attachWindowOpenPolicy(win) {
+  win.webContents.setWindowOpenHandler(({ frameName }) => {
+    const isProjector = frameName === 'crt_xy_projector_out';
+    const isSliders = frameName === 'crt_xy_sliders_alone';
+    const isCam = frameName === 'crt_xy_cam_alone';
+    const extDisplay = isProjector ? getSecondaryDisplay() : null;
+
+    const bounds = extDisplay
+      ? {
+          x: extDisplay.bounds.x,
+          y: extDisplay.bounds.y,
+          width: extDisplay.bounds.width,
+          height: extDisplay.bounds.height
+        }
+      : isSliders
+        ? { width: 560, height: 780 }
+        : isCam
+          ? { width: 520, height: 430 }
+          : { width: 1080, height: 720 };
+
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        ...bounds,
+        backgroundColor: '#05080c',
+        autoHideMenuBar: true,
+        frame: isProjector && Boolean(extDisplay) ? false : true,
+        fullscreen: isProjector && Boolean(extDisplay),
+        webPreferences: {
+          preload: PRELOAD_PATH,
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false
+        }
+      }
+    };
+  });
+
+  win.webContents.on('did-create-window', (childWin, details) => {
+    childWin.setMenuBarVisibility(false);
+    if (details.frameName === 'crt_xy_projector_out') {
+      projectorWindow = childWin;
+      childWin.on('closed', () => {
+        if (projectorWindow === childWin) projectorWindow = null;
+      });
+    }
+  });
+}
+
+async function createStudioWindow() {
+  const portPref = Number(process.env.PORT || 4174);
+  serverHandle = await startScopeServer({ port: portPref, host: '127.0.0.1' });
+
+  configurePermissions();
+  Menu.setApplicationMenu(null);
+
+  mainWindow = new BrowserWindow({
+    width: 1520,
+    height: 920,
+    minWidth: 1024,
+    minHeight: 680,
+    title: 'CRT-XY // Oscilloscope Art Studio',
+    backgroundColor: '#0b0e12',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false
+    }
+  });
+
+  attachWindowOpenPolicy(mainWindow);
+  await mainWindow.loadURL(serverHandle.url);
+
+  updaterApi = await initDesktopUpdater(app, (status) => {
+    sendToMain('desktop:updateStatus', status);
+  });
+
+  if (process.argv.includes('--smoke-test')) {
+    const ok = await mainWindow.webContents.executeJavaScript(
+      'Boolean(window.crtDesktop?.isElectron && document.getElementById("scopeCanvas") && document.getElementById("projectorOutBtn") && document.getElementById("midiLearnBtn"))'
+    );
+    console.log(`ELECTRON_SMOKE_OK=${ok} URL=${serverHandle.url}`);
+    if (serverHandle?.server) serverHandle.server.close();
+    app.exit(ok ? 0 : 1);
+    return;
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (projectorWindow && !projectorWindow.isDestroyed()) {
+      projectorWindow.close();
+    }
+  });
+}
+
+ipcMain.handle('desktop:getInfo', () => {
+  const displays = screen.getAllDisplays().map((d, idx) => ({
+    index: idx + 1,
+    id: d.id,
+    primary: d.id === screen.getPrimaryDisplay().id,
+    width: d.bounds.width,
+    height: d.bounds.height
+  }));
+  const cpus = os.cpus();
+  return {
+    isElectron: true,
+    isPackaged: app.isPackaged,
+    version: app.getVersion(),
+    platform: process.platform,
+    cpuModel: cpus?.[0]?.model?.replace(/\(R\)|\(TM\)|CPU|@.*$/gi, '').trim() || `${process.arch} CPU`,
+    cpuCores: cpus?.length || 1,
+    displays
+  };
+});
+
+ipcMain.handle('desktop:getMetrics', () => {
+  const metrics = app.getAppMetrics();
+  let appCpu = 0;
+  let gpuCpu = 0;
+  for (const m of metrics) {
+    const pct = m?.cpu?.percentCPUUsage || 0;
+    appCpu += pct;
+    if (m.type === 'GPU') gpuCpu += pct;
+  }
+  return {
+    appCpuPercent: Math.round(appCpu * 10) / 10,
+    gpuProcPercent: Math.round(gpuCpu * 10) / 10
+  };
+});
+
+ipcMain.handle('desktop:checkUpdates', async () => {
+  if (!updaterApi) return { state: 'error', message: 'Updater uninitialized' };
+  return updaterApi.checkForUpdates();
+});
+
+ipcMain.handle('desktop:installUpdate', async () => {
+  if (!updaterApi) return false;
+  return updaterApi.installUpdate();
+});
+
+ipcMain.handle('desktop:reloadApp', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.reloadIgnoringCache();
+    return true;
+  }
+  return false;
+});
+
+ipcMain.handle('desktop:moveProjectorToExternalDisplay', () => {
+  if (!projectorWindow || projectorWindow.isDestroyed()) return false;
+  const ext = getSecondaryDisplay();
+  if (!ext) {
+    projectorWindow.setFullScreen(!projectorWindow.isFullScreen());
+    return true;
+  }
+  projectorWindow.setBounds(ext.bounds);
+  projectorWindow.setFullScreen(true);
+  return true;
+});
+
+app.whenReady().then(createStudioWindow);
+
+app.on('window-all-closed', () => {
+  if (serverHandle?.server) {
+    try { serverHandle.server.close(); } catch {}
+  }
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

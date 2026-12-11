@@ -1,0 +1,495 @@
+/**
+ * Complete Real-Time Facial Blendshapes, Head Pose, & Body Movement Tracker.
+ * Powers 66 live tracking channels (14 Head/Body + 52 ARKit Facial Blendshapes)
+ * from MediaPipe FaceLandmarker + PoseLandmarker, with pure unit-testable math.
+ */
+
+export const TRACKING_CATEGORIES = [
+  { id: 'all', label: 'All (66)' },
+  { id: 'head', label: 'Head Pose' },
+  { id: 'body', label: 'Body & Hands' },
+  { id: 'eyes', label: 'Eyes & Brows' },
+  { id: 'mouth', label: 'Mouth & Jaw' },
+  { id: 'face', label: 'Cheeks & Nose' }
+];
+
+export const FACE_BODY_CHANNELS = [
+  // HEAD POSE & POSITION (8)
+  { id: 'headYawLeft', label: 'Head Turn Left', category: 'head', description: 'Turn head left (yaw -)' },
+  { id: 'headYawRight', label: 'Head Turn Right', category: 'head', description: 'Turn head right (yaw +)' },
+  { id: 'headPitchUp', label: 'Head Tilt Up', category: 'head', description: 'Chin raised / look up' },
+  { id: 'headPitchDown', label: 'Head Tilt Down', category: 'head', description: 'Chin lowered / nod down' },
+  { id: 'headRollLeft', label: 'Head Roll Left', category: 'head', description: 'Tilt left ear toward shoulder' },
+  { id: 'headRollRight', label: 'Head Roll Right', category: 'head', description: 'Tilt right ear toward shoulder' },
+  { id: 'headScale', label: 'Head Proximity (Close/Far)', category: 'head', description: 'Distance of head toward camera' },
+  { id: 'headMove', label: 'Head Motion Velocity', category: 'head', description: 'Rapid head shake or bobbing' },
+
+  // BODY & HANDS (6)
+  { id: 'leftHandRaise', label: 'Left Hand Elevation', category: 'body', description: 'Height of left wrist relative to hip/shoulder' },
+  { id: 'rightHandRaise', label: 'Right Hand Elevation', category: 'body', description: 'Height of right wrist relative to hip/shoulder' },
+  { id: 'armsSpread', label: 'Arms Spread Width', category: 'body', description: 'Horizontal span between wrists' },
+  { id: 'shoulderTilt', label: 'Shoulder Lean / Roll', category: 'body', description: 'Left-right shoulder tilt angle' },
+  { id: 'bodyLean', label: 'Torso Lean Lateral', category: 'body', description: 'Upper body shift left/right' },
+  { id: 'bodyEnergy', label: 'Body Kinetic Energy', category: 'body', description: 'Overall shoulder + arm movement speed' },
+
+  // EYES & BROWS (19 ARKit blendshapes)
+  { id: 'browDownLeft', label: 'Brow Down Left', category: 'eyes', description: 'Furrow left eyebrow downward' },
+  { id: 'browDownRight', label: 'Brow Down Right', category: 'eyes', description: 'Furrow right eyebrow downward' },
+  { id: 'browInnerUp', label: 'Brow Inner Up', category: 'eyes', description: 'Raise inner eyebrows together' },
+  { id: 'browOuterUpLeft', label: 'Brow Outer Up Left', category: 'eyes', description: 'Arch outer left eyebrow' },
+  { id: 'browOuterUpRight', label: 'Brow Outer Up Right', category: 'eyes', description: 'Arch outer right eyebrow' },
+  { id: 'eyeBlinkLeft', label: 'Eye Blink Left', category: 'eyes', description: 'Close left eyelid' },
+  { id: 'eyeBlinkRight', label: 'Eye Blink Right', category: 'eyes', description: 'Close right eyelid' },
+  { id: 'eyeWideLeft', label: 'Eye Wide Left', category: 'eyes', description: 'Widen left eye' },
+  { id: 'eyeWideRight', label: 'Eye Wide Right', category: 'eyes', description: 'Widen right eye' },
+  { id: 'eyeSquintLeft', label: 'Eye Squint Left', category: 'eyes', description: 'Squint lower left eyelid' },
+  { id: 'eyeSquintRight', label: 'Eye Squint Right', category: 'eyes', description: 'Squint lower right eyelid' },
+  { id: 'eyeLookUpLeft', label: 'Eye Look Up Left', category: 'eyes', description: 'Left pupil gaze up' },
+  { id: 'eyeLookUpRight', label: 'Eye Look Up Right', category: 'eyes', description: 'Right pupil gaze up' },
+  { id: 'eyeLookDownLeft', label: 'Eye Look Down Left', category: 'eyes', description: 'Left pupil gaze down' },
+  { id: 'eyeLookDownRight', label: 'Eye Look Down Right', category: 'eyes', description: 'Right pupil gaze down' },
+  { id: 'eyeLookInLeft', label: 'Eye Look In Left', category: 'eyes', description: 'Left pupil gaze inward' },
+  { id: 'eyeLookInRight', label: 'Eye Look In Right', category: 'eyes', description: 'Right pupil gaze inward' },
+  { id: 'eyeLookOutLeft', label: 'Eye Look Out Left', category: 'eyes', description: 'Left pupil gaze outward' },
+  { id: 'eyeLookOutRight', label: 'Eye Look Out Right', category: 'eyes', description: 'Right pupil gaze outward' },
+
+  // MOUTH & JAW (27 ARKit blendshapes)
+  { id: 'jawOpen', label: 'Jaw Open', category: 'mouth', description: 'Drop jaw / open mouth wide' },
+  { id: 'jawForward', label: 'Jaw Forward', category: 'mouth', description: 'Push lower jaw forward' },
+  { id: 'jawLeft', label: 'Jaw Left', category: 'mouth', description: 'Slide jaw left' },
+  { id: 'jawRight', label: 'Jaw Right', category: 'mouth', description: 'Slide jaw right' },
+  { id: 'mouthSmileLeft', label: 'Mouth Smile Left', category: 'mouth', description: 'Pull left mouth corner up' },
+  { id: 'mouthSmileRight', label: 'Mouth Smile Right', category: 'mouth', description: 'Pull right mouth corner up' },
+  { id: 'mouthFrownLeft', label: 'Mouth Frown Left', category: 'mouth', description: 'Pull left mouth corner down' },
+  { id: 'mouthFrownRight', label: 'Mouth Frown Right', category: 'mouth', description: 'Pull right mouth corner down' },
+  { id: 'mouthPucker', label: 'Mouth Pucker', category: 'mouth', description: 'Purse lips inward/kiss' },
+  { id: 'mouthFunnel', label: 'Mouth Funnel (O)', category: 'mouth', description: 'Open O-shape funnel lips' },
+  { id: 'mouthClose', label: 'Mouth Close', category: 'mouth', description: 'Seal lips over closed teeth' },
+  { id: 'mouthLeft', label: 'Mouth Slide Left', category: 'mouth', description: 'Shift mouth left' },
+  { id: 'mouthRight', label: 'Mouth Slide Right', category: 'mouth', description: 'Shift mouth right' },
+  { id: 'mouthDimpleLeft', label: 'Mouth Dimple Left', category: 'mouth', description: 'Pull left cheek dimple' },
+  { id: 'mouthDimpleRight', label: 'Mouth Dimple Right', category: 'mouth', description: 'Pull right cheek dimple' },
+  { id: 'mouthStretchLeft', label: 'Mouth Stretch Left', category: 'mouth', description: 'Pull left lip sideways' },
+  { id: 'mouthStretchRight', label: 'Mouth Stretch Right', category: 'mouth', description: 'Pull right lip sideways' },
+  { id: 'mouthPressLeft', label: 'Mouth Press Left', category: 'mouth', description: 'Press left lips flat' },
+  { id: 'mouthPressRight', label: 'Mouth Press Right', category: 'mouth', description: 'Press right lips flat' },
+  { id: 'mouthRollLower', label: 'Mouth Roll Lower', category: 'mouth', description: 'Roll lower lip under teeth' },
+  { id: 'mouthRollUpper', label: 'Mouth Roll Upper', category: 'mouth', description: 'Roll upper lip under teeth' },
+  { id: 'mouthShrugLower', label: 'Mouth Shrug Lower', category: 'mouth', description: 'Push lower lip outward/up' },
+  { id: 'mouthShrugUpper', label: 'Mouth Shrug Upper', category: 'mouth', description: 'Push upper lip outward' },
+  { id: 'mouthLowerDownLeft', label: 'Mouth Lower Down Left', category: 'mouth', description: 'Pull left lower lip down' },
+  { id: 'mouthLowerDownRight', label: 'Mouth Lower Down Right', category: 'mouth', description: 'Pull right lower lip down' },
+  { id: 'mouthUpperUpLeft', label: 'Mouth Upper Up Left', category: 'mouth', description: 'Raise left upper lip' },
+  { id: 'mouthUpperUpRight', label: 'Mouth Upper Up Right', category: 'mouth', description: 'Raise right upper lip' },
+
+  // CHEEKS, NOSE & EXPRESSIVE (6 ARKit blendshapes)
+  { id: 'cheekPuff', label: 'Cheek Puff', category: 'face', description: 'Inflate both cheeks with air' },
+  { id: 'cheekSquintLeft', label: 'Cheek Squint Left', category: 'face', description: 'Raise left cheek' },
+  { id: 'cheekSquintRight', label: 'Cheek Squint Right', category: 'face', description: 'Raise right cheek' },
+  { id: 'noseSneerLeft', label: 'Nose Sneer Left', category: 'face', description: 'Scrunch left nostril upward' },
+  { id: 'noseSneerRight', label: 'Nose Sneer Right', category: 'face', description: 'Scrunch right nostril upward' },
+  { id: 'tongueOut', label: 'Tongue Out', category: 'face', description: 'Stick tongue out (model dependent)' }
+];
+
+export function resolveTrackingChannel(id) {
+  return FACE_BODY_CHANNELS.find((c) => c.id === id) || null;
+}
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/**
+ * Extracts normalized [0..1] values for all 66 channels from MediaPipe results.
+ * Supports smooth fallback when only face OR only pose is visible.
+ */
+export function extractTrackingSignals({
+  faceLandmarks = null,
+  faceBlendshapes = null,
+  facialMatrix = null,
+  poseLandmarks = null,
+  prevSignals = {},
+  prevAnchor = null
+} = {}) {
+  const out = {};
+  for (const ch of FACE_BODY_CHANNELS) {
+    out[ch.id] = 0;
+  }
+
+  // 1. Copy all MediaPipe ARKit face blendshape scores
+  if (Array.isArray(faceBlendshapes)) {
+    for (const cat of faceBlendshapes) {
+      if (!cat || cat.categoryName === '_neutral') continue;
+      if (cat.categoryName in out) {
+        out[cat.categoryName] = clamp01(cat.score || 0);
+      }
+    }
+  }
+
+  // 2. Head Pose (from 4x4 transformation matrix if available, else 3D face landmark geometry)
+  let yaw = 0; // -1 left .. +1 right
+  let pitch = 0; // -1 down .. +1 up
+  let roll = 0; // -1 left .. +1 right
+  let headScale = 0;
+  let anchorX = prevAnchor?.hx ?? 0.5;
+  let anchorY = prevAnchor?.hy ?? 0.5;
+
+  if (facialMatrix && facialMatrix.length >= 12) {
+    // Column-major 4x4 rotation matrix
+    const m00 = facialMatrix[0];
+    const m10 = facialMatrix[1];
+    const m20 = facialMatrix[2];
+    const m21 = facialMatrix[6];
+    const m22 = facialMatrix[10];
+    yaw = Math.asin(Math.max(-1, Math.min(1, -m20)));
+    pitch = Math.atan2(m21, m22);
+    roll = Math.atan2(m10, m00);
+  } else if (faceLandmarks && faceLandmarks.length > 263) {
+    const nose = faceLandmarks[1];
+    const leftEye = faceLandmarks[33];
+    const rightEye = faceLandmarks[263];
+    const chin = faceLandmarks[152];
+    const brow = faceLandmarks[10];
+    if (nose && leftEye && rightEye && chin && brow) {
+      const eyeMidX = (leftEye.x + rightEye.x) * 0.5;
+      const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
+      const faceW = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y) || 0.12;
+      const faceH = Math.hypot(chin.x - brow.x, chin.y - brow.y) || 0.18;
+      yaw = ((nose.x - eyeMidX) / faceW) * 1.9;
+      pitch = (((nose.y - eyeMidY) / faceH) - 0.19) * -2.8;
+      roll = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+      headScale = clamp01((faceW - 0.08) / 0.24);
+      anchorX = nose.x;
+      anchorY = nose.y;
+    }
+  }
+
+  if (faceLandmarks && faceLandmarks.length > 263 && headScale === 0) {
+    const leftEye = faceLandmarks[33];
+    const rightEye = faceLandmarks[263];
+    const nose = faceLandmarks[1];
+    if (leftEye && rightEye) {
+      const faceW = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y);
+      headScale = clamp01((faceW - 0.08) / 0.24);
+    }
+    if (nose) {
+      anchorX = nose.x;
+      anchorY = nose.y;
+    }
+  }
+
+  // Note mirrored webcam convention is natural: yaw norm mapped smoothly
+  const maxTurnRad = 0.65;
+  out.headYawLeft = clamp01(-yaw / maxTurnRad);
+  out.headYawRight = clamp01(yaw / maxTurnRad);
+  out.headPitchUp = clamp01(pitch / 0.55);
+  out.headPitchDown = clamp01(-pitch / 0.55);
+  out.headRollLeft = clamp01(-roll / 0.55);
+  out.headRollRight = clamp01(roll / 0.55);
+  out.headScale = headScale;
+
+  if (prevAnchor) {
+    const move = Math.hypot(anchorX - prevAnchor.hx, anchorY - prevAnchor.hy);
+    out.headMove = clamp01((prevSignals.headMove || 0) * 0.65 + move * 14.0);
+  }
+
+  // 3. Body & Hands from PoseLandmarker (33 landmarks)
+  let bodyVel = 0;
+  let poseMidX = prevAnchor?.px ?? 0.5;
+  let poseMidY = prevAnchor?.py ?? 0.5;
+  if (poseLandmarks && poseLandmarks.length >= 25) {
+    const lShoulder = poseLandmarks[11];
+    const rShoulder = poseLandmarks[12];
+    const lWrist = poseLandmarks[15];
+    const rWrist = poseLandmarks[16];
+    const lHip = poseLandmarks[23];
+    const rHip = poseLandmarks[24];
+    const shoulderSpan = lShoulder && rShoulder ? Math.hypot(rShoulder.x - lShoulder.x, rShoulder.y - lShoulder.y) : 0.25;
+
+    if (lShoulder && rShoulder) {
+      poseMidX = (lShoulder.x + rShoulder.x) * 0.5;
+      poseMidY = (lShoulder.y + rShoulder.y) * 0.5;
+      const sAngle = Math.atan2(rShoulder.y - lShoulder.y, rShoulder.x - lShoulder.x);
+      out.shoulderTilt = clamp01(0.5 + sAngle / 0.65);
+      out.bodyLean = clamp01(0.5 + (poseMidX - 0.5) * 1.8);
+    }
+    if (lWrist && lShoulder) {
+      const torsoH = lHip ? Math.max(0.15, Math.abs(lHip.y - lShoulder.y)) : 0.35;
+      out.leftHandRaise = clamp01((lShoulder.y + torsoH * 0.45 - lWrist.y) / (torsoH * 1.35));
+    }
+    if (rWrist && rShoulder) {
+      const torsoH = rHip ? Math.max(0.15, Math.abs(rHip.y - rShoulder.y)) : 0.35;
+      out.rightHandRaise = clamp01((rShoulder.y + torsoH * 0.45 - rWrist.y) / (torsoH * 1.35));
+    }
+    if (lWrist && rWrist && shoulderSpan > 0.04) {
+      const wristSpan = Math.hypot(rWrist.x - lWrist.x, rWrist.y - lWrist.y);
+      out.armsSpread = clamp01((wristSpan / shoulderSpan - 0.6) / 2.8);
+    }
+    if (prevAnchor) {
+      const dBody = Math.hypot(poseMidX - prevAnchor.px, poseMidY - prevAnchor.py);
+      const dWrists =
+        (lWrist && prevAnchor.lwx !== undefined ? Math.hypot(lWrist.x - prevAnchor.lwx, lWrist.y - prevAnchor.lwy) : 0) +
+        (rWrist && prevAnchor.rwx !== undefined ? Math.hypot(rWrist.x - prevAnchor.rwx, rWrist.y - prevAnchor.rwy) : 0);
+      bodyVel = clamp01((prevSignals.bodyEnergy || 0) * 0.6 + (dBody + dWrists * 0.5) * 10.0);
+    }
+    out.bodyEnergy = bodyVel;
+
+    return {
+      signals: out,
+      anchor: {
+        hx: anchorX,
+        hy: anchorY,
+        px: poseMidX,
+        py: poseMidY,
+        lwx: lWrist?.x,
+        lwy: lWrist?.y,
+        rwx: rWrist?.x,
+        rwy: rWrist?.y
+      }
+    };
+  }
+
+  return {
+    signals: out,
+    anchor: {
+      hx: anchorX,
+      hy: anchorY,
+      px: poseMidX,
+      py: poseMidY
+    }
+  };
+}
+
+export class FaceBodyTracker {
+  constructor() {
+    this.faceLandmarker = null;
+    this.poseLandmarker = null;
+    this.modelsReady = false;
+    this.modelsLoading = false;
+    this.modelError = null;
+    this.cameraRunning = false;
+    this.stream = null;
+    this.videoEl = null;
+    this.lastVideoTime = -1;
+    this.lastDetectMs = 0;
+
+    this.signals = {};
+    this.manualValues = {};
+    for (const ch of FACE_BODY_CHANNELS) {
+      this.signals[ch.id] = 0;
+    }
+    this.prevAnchor = null;
+    this.latestFaceLandmarks = null;
+    this.latestPoseLandmarks = null;
+  }
+
+  async initModels() {
+    if (this.modelsReady) return true;
+    if (this.modelsPromise) return this.modelsPromise;
+    this.modelsLoading = true;
+    this.modelError = null;
+    this.modelsPromise = (async () => {
+      try {
+        const mp = await import('/vendor/mediapipe/vision_bundle.mjs');
+        const vision = await mp.FilesetResolver.forVisionTasks('/vendor/mediapipe/wasm');
+        const createForDelegate = async (delegate) =>
+          Promise.all([
+            mp.FaceLandmarker.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: '/models/face_landmarker.task', delegate },
+              runningMode: 'VIDEO',
+              numFaces: 1,
+              minFaceDetectionConfidence: 0.45,
+              minFacePresenceConfidence: 0.45,
+              minTrackingConfidence: 0.45,
+              outputFaceBlendshapes: true,
+              outputFacialTransformationMatrixes: true
+            }),
+            mp.PoseLandmarker.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: '/models/pose_landmarker_lite.task', delegate },
+              runningMode: 'VIDEO',
+              numPoses: 1,
+              minPoseDetectionConfidence: 0.45,
+              minPosePresenceConfidence: 0.45,
+              minTrackingConfidence: 0.45
+            })
+          ]);
+
+        let pair = null;
+        try {
+          pair = await createForDelegate('GPU');
+        } catch {
+          pair = await createForDelegate('CPU');
+        }
+        this.faceLandmarker = pair[0];
+        this.poseLandmarker = pair[1];
+        this.modelsReady = true;
+        return true;
+      } catch (err) {
+        this.modelError = err?.message || 'Could not initialize MediaPipe face/pose models.';
+        return false;
+      } finally {
+        this.modelsLoading = false;
+        this.modelsPromise = null;
+      }
+    })();
+    return this.modelsPromise;
+  }
+
+  async startCamera(videoEl, deviceId = '') {
+    this.stopCamera();
+    this.videoEl = videoEl;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.modelError = 'Webcam API unavailable in this browser.';
+      return false;
+    }
+
+    // Acquire webcam stream first with graceful fallback chain so camera locks/virtual cams work reliably
+    const attempts = [];
+    if (deviceId) {
+      attempts.push({ audio: false, video: { deviceId: { ideal: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } } });
+      attempts.push({ audio: false, video: { deviceId: { ideal: deviceId } } });
+    } else {
+      attempts.push({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
+    }
+    attempts.push({ audio: false, video: true });
+
+    let stream = null;
+    let lastErr = null;
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    // If primary camera was busy/locked (e.g. another app/tab), try remaining enumerated cameras automatically
+    if (!stream && !deviceId && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter((d) => d.kind === 'videoinput' && d.deviceId);
+        for (const cam of cams) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: cam.deviceId } } });
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+      } catch {
+        // Ignore enumerate fallback error
+      }
+    }
+
+    if (!stream) {
+      const errName = String(lastErr?.name || '');
+      const errMsg = String(lastErr?.message || '');
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /denied|permission/i.test(errMsg)) {
+        this.modelError = 'Camera blocked: Permission denied in browser/OS privacy settings.';
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError' || /requested device not found/i.test(errMsg)) {
+        this.modelError = 'No webcam found: Connect or enable a camera device.';
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError' || errName === 'AbortError' || /in use|Could not start video source/i.test(errMsg)) {
+        this.modelError = 'Camera busy: Another app or browser tab is holding your webcam (close OBS/Zoom/other tab or pick another camera).';
+      } else if (errName === 'OverconstrainedError' || errName === 'ConstraintNotSatisfiedError') {
+        this.modelError = `Camera unsupported constraints (${lastErr?.constraint || 'resolution'}) — select Default Camera.`;
+      } else {
+        this.modelError = `Camera failed (${errName || 'Error'}): ${errMsg || 'Unknown device error'}.`;
+      }
+      this.stopCamera();
+      return false;
+    }
+
+    try {
+      this.stream = stream;
+      videoEl.srcObject = stream;
+      await videoEl.play();
+      if (!this.modelsReady) {
+        const ok = await this.initModels();
+        if (!ok) {
+          this.modelError = `Tracking model error: ${this.modelError || 'Could not load MediaPipe assets'}`;
+          this.stopCamera();
+          return false;
+        }
+      }
+      this.cameraRunning = true;
+      this.lastVideoTime = -1;
+      this.modelError = null;
+      return true;
+    } catch (err) {
+      this.modelError = `Camera video playback failed: ${err?.message || err?.name || 'Playback error'}.`;
+      this.stopCamera();
+      return false;
+    }
+  }
+
+  stopCamera() {
+    this.cameraRunning = false;
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.videoEl) {
+      this.videoEl.srcObject = null;
+    }
+    this.latestFaceLandmarks = null;
+    this.latestPoseLandmarks = null;
+  }
+
+  setManualSignal(channelId, value) {
+    const v = clamp01(Number(value) || 0);
+    if (v <= 0.001) {
+      delete this.manualValues[channelId];
+      if (!this.cameraRunning) this.signals[channelId] = 0;
+    } else {
+      this.manualValues[channelId] = v;
+      this.signals[channelId] = v;
+    }
+  }
+
+  update(nowMs) {
+    if (this.cameraRunning && this.videoEl && this.videoEl.readyState >= 2) {
+      // Detect at up to ~30 Hz so GPU phosphor rendering stays silky smooth
+      if (this.videoEl.currentTime !== this.lastVideoTime && nowMs - this.lastDetectMs >= 28) {
+        this.lastVideoTime = this.videoEl.currentTime;
+        this.lastDetectMs = nowMs;
+        try {
+          const faceRes = this.faceLandmarker ? this.faceLandmarker.detectForVideo(this.videoEl, nowMs) : null;
+          const poseRes = this.poseLandmarker ? this.poseLandmarker.detectForVideo(this.videoEl, nowMs) : null;
+
+          this.latestFaceLandmarks = faceRes?.faceLandmarks?.[0] || null;
+          this.latestPoseLandmarks = poseRes?.landmarks?.[0] || null;
+          const blendshapes = faceRes?.faceBlendshapes?.[0]?.categories || null;
+          const matrix = faceRes?.facialTransformationMatrixes?.[0]?.data || null;
+
+          const extracted = extractTrackingSignals({
+            faceLandmarks: this.latestFaceLandmarks,
+            faceBlendshapes: blendshapes,
+            facialMatrix: matrix,
+            poseLandmarks: this.latestPoseLandmarks,
+            prevSignals: this.signals,
+            prevAnchor: this.prevAnchor
+          });
+
+          this.prevAnchor = extracted.anchor;
+          for (const ch of FACE_BODY_CHANNELS) {
+            const liveVal = extracted.signals[ch.id] ?? 0;
+            // Fast attack, smooth release for jitter-free oscilloscope sweeps
+            const prev = this.signals[ch.id] ?? 0;
+            this.signals[ch.id] = liveVal > prev ? prev * 0.25 + liveVal * 0.75 : prev * 0.55 + liveVal * 0.45;
+          }
+        } catch {
+          // Ignore single frame detection error
+        }
+      }
+    }
+
+    // Apply any manual test overrides without per-frame array allocations
+    for (const id in this.manualValues) {
+      const val = this.manualValues[id];
+      this.signals[id] = Math.max(this.signals[id] || 0, val);
+    }
+
+    return this.signals;
+  }
+}

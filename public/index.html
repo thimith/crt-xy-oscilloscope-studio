@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CRT-XY // Sound & Image Oscilloscope Art Studio</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="studio-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <div class="power-led" aria-hidden="true"></div>
+          <div>
+            <h1>CRT-XY // OSCILLOSCOPE ART STUDIO</h1>
+            <p class="subtitle">WebGL2 Phosphor Engine · Stereo Audio XY · Vector &amp; Point Distortion</p>
+          </div>
+        </div>
+
+        <div class="telemetry-strip">
+          <div class="meter-group">
+            <span class="meter-label">BASS</span>
+            <div class="meter-track"><div id="bassMeter" class="meter-fill bass"></div></div>
+          </div>
+          <div class="meter-group">
+            <span class="meter-label">MID</span>
+            <div class="meter-track"><div id="midMeter" class="meter-fill mid"></div></div>
+          </div>
+          <div class="meter-group">
+            <span class="meter-label">HIGH</span>
+            <div class="meter-track"><div id="highMeter" class="meter-fill high"></div></div>
+          </div>
+          <canvas id="miniScopeCanvas" class="mini-xy" width="64" height="44" title="Raw Stereo XY Input"></canvas>
+          <div class="volume-strip" title="Speaker Listening Volume &amp; Modular Synth Audio Out">
+            <button id="synthAudioQuickBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Hear Modular Synth waveforms through speakers">Synth Out: OFF</button>
+            <button id="muteAudioBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false">Vol 85%</button>
+            <input id="speakerVolumeSlider" type="range" min="0" max="1.5" step="0.02" value="0.85" aria-label="Speaker Volume" />
+          </div>
+          <span id="cpuReadout" class="stat-pill cpu-pill" title="Main Thread CPU DSP/Geometry Frame Time &amp; Load">CPU: --</span>
+          <span id="gpuReadout" class="stat-pill gpu-pill" title="Hardware WebGL2 GPU Renderer">GPU: ...</span>
+          <span id="vertexReadout" class="stat-pill">0 PTS</span>
+          <span id="fpsReadout" class="stat-pill">-- FPS</span>
+          <button id="pauseScopeBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Pause CRT rendering to save GPU">Pause</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <!-- LEFT: CRT BEZEL & PHOSPHOR VIEWPORT -->
+        <section class="crt-stage-col">
+          <div id="crtBezel" class="crt-bezel" tabindex="-1">
+            <div class="crt-screen-wrap">
+              <canvas id="scopeCanvas"></canvas>
+              <canvas id="graticuleCanvas"></canvas>
+              <div id="dropOverlay" class="drop-overlay hidden">
+                <div class="drop-card">DROP IMAGE (.PNG/.JPG), 3D (.OBJ), OR AUDIO (.WAV/.MP3/.OGG)</div>
+              </div>
+              <div id="bannerMsg" class="status-banner hidden"></div>
+            </div>
+          </div>
+
+          <div class="quick-bar">
+            <div class="preset-hotkey-bar" id="quickPresetBar" aria-label="Quick Presets"></div>
+            <div class="quick-actions">
+              <button id="randomGnarlyBtn" class="btn btn-accent" type="button" title="Randomize Distortions &amp; Math">
+                Randomize Gnarly
+              </button>
+              <button id="clearTrailsBtn" class="btn btn-secondary" type="button">Clear Trails</button>
+              <button id="snapshotBtn" class="btn btn-secondary" type="button">Snapshot PNG</button>
+              <button id="recordBtn" class="btn btn-secondary" type="button">Record WebM</button>
+              <button id="projectorOutBtn" class="btn btn-secondary" type="button" title="Open clean Projector Output window (auto-fullscreens on 2nd display in Desktop app)">Projector Out</button>
+              <button id="midiLearnBtn" class="btn btn-secondary" type="button" title="Map hardware MIDI knobs/faders to any slider">MIDI Learn</button>
+              <button id="fullscreenBtn" class="btn btn-secondary" type="button">Fullscreen</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT: EURORACK HARDWARE CONTROL RACK -->
+        <aside class="rack-panel" aria-label="Oscilloscope Controls">
+          <nav class="rack-tabs" role="tablist">
+            <button class="rack-tab active" data-tab="sound" type="button" role="tab">Sound</button>
+            <button class="rack-tab" data-tab="image" type="button" role="tab">Image</button>
+            <button class="rack-tab" data-tab="render" type="button" role="tab">Render</button>
+            <button class="rack-tab" data-tab="distort" type="button" role="tab">Distort</button>
+            <button class="rack-tab" data-tab="color" type="button" role="tab">Color/Grid</button>
+            <button class="rack-tab" data-tab="face" type="button" role="tab">Face/Body</button>
+            <button class="rack-tab" data-tab="presets" type="button" role="tab">Presets</button>
+          </nav>
+
+          <div class="rack-body">
+            <!-- TAB 1: SOUND -->
+            <section class="tab-pane active" data-pane="sound">
+              <div class="card">
+                <h2>Audio Source Patch</h2>
+                <div class="source-grid">
+                  <button class="pill-btn active" data-audio-source="synth" type="button">Modular Synth</button>
+                  <button class="pill-btn" data-audio-source="file" type="button">Audio File</button>
+                  <button class="pill-btn" data-audio-source="mic" type="button">Mic / Line-In</button>
+                  <button class="pill-btn" data-audio-source="system" type="button">System Audio</button>
+                </div>
+
+                <div id="audioFileControls" class="sub-box hidden">
+                  <div class="row-actions">
+                    <label class="btn btn-accent file-label">
+                      Load / Change Audio
+                      <input id="audioFileInput" type="file" accept="audio/*" hidden />
+                    </label>
+                    <button id="audioPlayPauseBtn" class="btn btn-secondary" type="button">Play / Pause</button>
+                    <button id="audioClearFileBtn" class="btn btn-secondary" type="button" title="Unload saved track">Clear</button>
+                  </div>
+                  <div class="scrub-row">
+                    <span id="audioFileName" class="mono-hint">No file loaded (saved automatically once chosen)</span>
+                    <input id="audioScrubSlider" type="range" min="0" max="1" step="0.002" value="0" />
+                  </div>
+                </div>
+
+                <div id="audioMicControls" class="sub-box hidden">
+                  <label class="field-row">
+                    <span>Input Device</span>
+                    <select id="audioDeviceSelect"></select>
+                  </label>
+                  <button id="reconnectAudioBtn" class="btn btn-secondary" type="button">Connect Audio Input</button>
+                </div>
+
+                <div id="synthControls" class="sub-box">
+                  <label class="field-row">
+                    <span>Waveform Topology</span>
+                    <select id="synthModeSelect"></select>
+                  </label>
+                  <div class="color-triple" style="grid-template-columns: repeat(2, 1fr);">
+                    <label class="field-row">
+                      <span>X Wave Shape</span>
+                      <select id="waveXSelect"></select>
+                    </label>
+                    <label class="field-row">
+                      <span>Y Wave Shape</span>
+                      <select id="waveYSelect"></select>
+                    </label>
+                  </div>
+                  <label class="field-row">
+                    <span>Harmonic XY Ratio</span>
+                    <select id="ratioSelect"></select>
+                  </label>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Base Freq (Tone)</span><output id="baseFreqVal">110 Hz</output></div>
+                    <input id="baseFreqSlider" type="range" min="24" max="440" step="1" value="110" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>XY Phase Offset</span><output id="phaseDegVal">90 deg</output></div>
+                    <input id="phaseDegSlider" type="range" min="0" max="360" step="1" value="90" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Harmonic Detune / Drift</span><output id="detuneVal">0.00</output></div>
+                    <input id="detuneSlider" type="range" min="-1.5" max="1.5" step="0.01" value="0" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Wavefold Distortion</span><output id="wavefoldVal">0.00</output></div>
+                    <input id="wavefoldSlider" type="range" min="0" max="2.5" step="0.02" value="0" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>FM Carrier Mod</span><output id="fmAmountVal">0.00</output></div>
+                    <input id="fmAmountSlider" type="range" min="0" max="1.5" step="0.01" value="0" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Ring Mod Carrier</span><output id="ringModVal">0.00</output></div>
+                    <input id="ringModSlider" type="range" min="0" max="1.0" step="0.02" value="0" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Synth Step Crush</span><output id="synthCrushVal">0.00</output></div>
+                    <input id="synthCrushSlider" type="range" min="0" max="1.0" step="0.02" value="0" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span>Pulse Tempo (BPM)</span><output id="bpmVal">124</output></div>
+                    <input id="bpmSlider" type="range" min="45" max="210" step="1" value="124" />
+                  </div>
+
+                  <div class="sub-box">
+                    <div class="slider-head"><span style="color:var(--accent-phosphor);font-weight:700;">LFO 1 MODULATOR</span></div>
+                    <div class="color-triple" style="grid-template-columns: repeat(2, 1fr);">
+                      <label class="field-row"><span>Shape</span><select id="lfo1ShapeSelect"></select></label>
+                      <label class="field-row"><span>Target</span><select id="lfo1TargetSelect"></select></label>
+                    </div>
+                    <div class="slider-row">
+                      <div class="slider-head"><span>LFO 1 Rate</span><output id="lfo1RateVal">0.80 Hz</output></div>
+                      <input id="lfo1RateSlider" type="range" min="0.05" max="12.0" step="0.05" value="0.8" />
+                    </div>
+                    <div class="slider-row">
+                      <div class="slider-head"><span>LFO 1 Amount</span><output id="lfo1AmountVal">0.00</output></div>
+                      <input id="lfo1AmountSlider" type="range" min="0" max="1.0" step="0.02" value="0" />
+                    </div>
+                  </div>
+
+                  <div class="sub-box">
+                    <div class="slider-head"><span style="color:var(--accent-phosphor);font-weight:700;">LFO 2 MODULATOR</span></div>
+                    <div class="color-triple" style="grid-template-columns: repeat(2, 1fr);">
+                      <label class="field-row"><span>Shape</span><select id="lfo2ShapeSelect"></select></label>
+                      <label class="field-row"><span>Target</span><select id="lfo2TargetSelect"></select></label>
+                    </div>
+                    <div class="slider-row">
+                      <div class="slider-head"><span>LFO 2 Rate</span><output id="lfo2RateVal">2.10 Hz</output></div>
+                      <input id="lfo2RateSlider" type="range" min="0.05" max="12.0" step="0.05" value="2.1" />
+                    </div>
+                    <div class="slider-row">
+                      <div class="slider-head"><span>LFO 2 Amount</span><output id="lfo2AmountVal">0.00</output></div>
+                      <input id="lfo2AmountSlider" type="range" min="0" max="1.0" step="0.02" value="0" />
+                    </div>
+                  </div>
+
+                  <label class="check-row">
+                    <input id="synthSpeakerToggle" type="checkbox" />
+                    <span>Monitor Synth through Speakers</span>
+                  </label>
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head"><span>Tube Input Drive</span><output id="driveVal">1.05</output></div>
+                  <input id="driveSlider" type="range" min="0.2" max="3.0" step="0.02" value="1.05" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Mic/File Input Gain</span><output id="inputGainVal">1.00</output></div>
+                  <input id="inputGainSlider" type="range" min="0.2" max="4.0" step="0.05" value="1.0" />
+                </div>
+              </div>
+
+              <div class="card">
+                <h2>3-Band EQ &amp; Kick Isolator</h2>
+                <div id="eqPresetButtons" class="filter-chips"></div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Bass / Kick Gain</span><output id="eqBassGainVal">1.00</output></div>
+                  <input id="eqBassGainSlider" type="range" min="0" max="3.0" step="0.05" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Mid Band Gain</span><output id="eqMidGainVal">1.00</output></div>
+                  <input id="eqMidGainSlider" type="range" min="0" max="3.0" step="0.05" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>High Band Gain</span><output id="eqHighGainVal">1.00</output></div>
+                  <input id="eqHighGainSlider" type="range" min="0" max="3.0" step="0.05" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Kick / Low Cutoff (Hz)</span><output id="eqLowHzVal">140 Hz</output></div>
+                  <input id="eqLowHzSlider" type="range" min="40" max="320" step="5" value="140" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>High Crossover (Hz)</span><output id="eqHighHzVal">2400 Hz</output></div>
+                  <input id="eqHighHzSlider" type="range" min="900" max="8000" step="50" value="2400" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Kick Gate Threshold</span><output id="kickThresholdVal">0.22</output></div>
+                  <input id="kickThresholdSlider" type="range" min="0" max="0.85" step="0.02" value="0.22" />
+                </div>
+                <label class="check-row">
+                  <input id="eqHearFilteredToggle" type="checkbox" />
+                  <span>Hear Isolated EQ Band on Speakers</span>
+                </label>
+              </div>
+            </section>
+
+            <!-- TAB 2: IMAGE & 3D OBJ -->
+            <section class="tab-pane" data-pane="image">
+              <div class="card">
+                <h2>Image &amp; 3D .OBJ Vectorizer</h2>
+                <div class="row-actions">
+                  <label class="btn btn-accent file-label">
+                    Plug Image
+                    <input id="imageFileInput" type="file" accept="image/*" hidden />
+                  </label>
+                  <label class="btn btn-accent file-label">
+                    Load 3D .OBJ
+                    <input id="objFileInput" type="file" accept=".obj,text/plain" hidden />
+                  </label>
+                  <button id="clearImageBtn" class="btn btn-secondary" type="button">Reset</button>
+                </div>
+
+                <label class="field-row">
+                  <span>Built-in / Active Source (2D &amp; 3D)</span>
+                  <select id="targetSelect"></select>
+                </label>
+                <div id="uploadedImageBadge" class="mono-hint">Built-in procedural target active</div>
+
+                <label class="field-row">
+                  <span>3D .OBJ Point Mapping Mode</span>
+                  <select id="meshSampleModeSelect"></select>
+                </label>
+
+                <label class="field-row">
+                  <span>2D Image Extraction Mode</span>
+                  <select id="traceModeSelect"></select>
+                </label>
+
+                <div class="slider-row">
+                  <div class="slider-head"><span>Resolution (Points — lower = faster FPS)</span><output id="maxPointsVal">6000</output></div>
+                  <input id="maxPointsSlider" type="range" min="1000" max="32000" step="500" value="6000" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Edge / Luma Threshold</span><output id="thresholdVal">0.22</output></div>
+                  <input id="thresholdSlider" type="range" min="0.04" max="0.85" step="0.01" value="0.22" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Source Contrast</span><output id="imgContrastVal">1.20</output></div>
+                  <input id="imgContrastSlider" type="range" min="0.5" max="2.5" step="0.05" value="1.2" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Scanline Density</span><output id="scanLineCountVal">72</output></div>
+                  <input id="scanLineCountSlider" type="range" min="18" max="160" step="2" value="72" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Image Scale</span><output id="imageScaleVal">0.88</output></div>
+                  <input id="imageScaleSlider" type="range" min="0.25" max="1.65" step="0.02" value="0.88" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Image Rotation</span><output id="imageRotationVal">0 deg</output></div>
+                  <input id="imageRotationSlider" type="range" min="-180" max="180" step="1" value="0" />
+                </div>
+
+                <label class="check-row">
+                  <input id="invertImageToggle" type="checkbox" />
+                  <span>Invert Source Image Luminance</span>
+                </label>
+              </div>
+            </section>
+
+            <!-- TAB 3: RENDER (POINT RENDERING, GLOW, PERSISTENCE) -->
+            <section class="tab-pane" data-pane="render">
+              <div class="card">
+                <h2>Beam &amp; Point Rendering</h2>
+                <label class="field-row">
+                  <span>CRT Render Mode</span>
+                  <select id="renderModeSelect"></select>
+                </label>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Beam Thickness</span><output id="beamWidthVal">2.6</output></div>
+                  <input id="beamWidthSlider" type="range" min="0.8" max="9.0" step="0.1" value="2.6" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Point Size (Dots/Nodes)</span><output id="pointSizeVal">6.5</output></div>
+                  <input id="pointSizeSlider" type="range" min="1.5" max="28.0" step="0.5" value="6.5" />
+                </div>
+                <label class="field-row">
+                  <span>Point Sprite Shape</span>
+                  <select id="pointShapeSelect">
+                    <option value="gaussian">Gaussian Phosphor Dot</option>
+                    <option value="ring">CRT Ring + Cross Spark</option>
+                  </select>
+                </label>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Hybrid Point Mix</span><output id="pointOverlayVal">0.45</output></div>
+                  <input id="pointOverlaySlider" type="range" min="0" max="1.2" step="0.02" value="0.45" />
+                </div>
+              </div>
+
+              <div class="card">
+                <h2>100kHz Tracer Gun, FPS &amp; Scale</h2>
+                <label class="field-row">
+                  <span>GPU Render Scale (lower boosts FPS)</span>
+                  <select id="renderScaleSelect">
+                    <option value="1" selected>100% Native DPR</option>
+                    <option value="0.75">75% Balanced (2x Faster)</option>
+                    <option value="0.5">50% Turbo CRT (4x Faster)</option>
+                  </select>
+                </label>
+                <label class="field-row">
+                  <span>Target Sweep / Render Rate</span>
+                  <select id="targetFpsSelect">
+                    <option value="100000" selected>100,000 Hz Analog Sweep (No Dots)</option>
+                    <option value="50000">50,000 Hz Continuous Sweep</option>
+                    <option value="10000">10,000 Hz Continuous Sweep</option>
+                    <option value="5000">5,000 Hz Continuous Sweep</option>
+                    <option value="1000">1,000 Hz High-Speed Sweep</option>
+                    <option value="500">500 Hz Ultra-Smooth Sweep</option>
+                    <option value="144">144 FPS Sub-Stepped Sweep</option>
+                    <option value="120">120 FPS Sub-Stepped Sweep</option>
+                    <option value="60">60 FPS Native VSync</option>
+                  </select>
+                </label>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Traveling Spot Glow Mix</span><output id="tracerMixVal">0.85</output></div>
+                  <input id="tracerMixSlider" type="range" min="0" max="1" step="0.02" value="0.85" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Tracer Gun Speed (Rev/s)</span><output id="tracerSpeedVal">12.0</output></div>
+                  <input id="tracerSpeedSlider" type="range" min="0" max="100" step="0.5" value="12" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Tracer Comet Tail Length</span><output id="tracerTailVal">0.22</output></div>
+                  <input id="tracerTailSlider" type="range" min="0.02" max="0.85" step="0.02" value="0.22" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Beam Electron Intensity</span><output id="intensityVal">1.00</output></div>
+                  <input id="intensitySlider" type="range" min="0.2" max="2.4" step="0.05" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Beam Focus / Core Snap</span><output id="focusVal">0.65</output></div>
+                  <input id="focusSlider" type="range" min="0.05" max="1.0" step="0.02" value="0.65" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>HDR Glow Halation</span><output id="bloomAmountVal">1.05</output></div>
+                  <input id="bloomAmountSlider" type="range" min="0" max="2.2" step="0.05" value="1.05" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Phosphor Persistence</span><output id="persistenceVal">0.78</output></div>
+                  <input id="persistenceSlider" type="range" min="0.08" max="0.95" step="0.01" value="0.78" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Trail Feedback Zoom</span><output id="feedbackZoomVal">0.00</output></div>
+                  <input id="feedbackZoomSlider" type="range" min="-0.8" max="0.8" step="0.02" value="0" />
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 4: DISTORT -->
+            <section class="tab-pane" data-pane="distort">
+              <div class="card">
+                <div class="slider-head">
+                  <h2>Signal &amp; Gnarly Math Distortions</h2>
+                  <button id="zeroDistortBtn" class="btn btn-secondary btn-xs" type="button" title="Reset all distortions &amp; spin to 0">Zero All</button>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Audio Wave Displacement</span><output id="audioWarpVal">0.24</output></div>
+                  <input id="audioWarpSlider" type="range" min="0" max="1.4" step="0.02" value="0.24" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>XY Audio Morph Blend</span><output id="xyBlendVal">0.22</output></div>
+                  <input id="xyBlendSlider" type="range" min="0" max="1.0" step="0.02" value="0.22" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>FM Carrier Shred</span><output id="fmShredVal">0.08</output></div>
+                  <input id="fmShredSlider" type="range" min="0" max="1.0" step="0.02" value="0.08" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Bitcrush / Step Quantize</span><output id="bitcrushVal">0.00</output></div>
+                  <input id="bitcrushSlider" type="range" min="0" max="0.95" step="0.02" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>VHS H-Sync Tear</span><output id="hsyncTearVal">0.04</output></div>
+                  <input id="hsyncTearSlider" type="range" min="0" max="1.0" step="0.02" value="0.04" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Magnetic Coil Swirl</span><output id="magnetCurlVal">0.12</output></div>
+                  <input id="magnetCurlSlider" type="range" min="-1.5" max="1.5" step="0.02" value="0.12" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Kaleido Mirror Folds</span><output id="symmetryFoldVal">1</output></div>
+                  <input id="symmetryFoldSlider" type="range" min="1" max="8" step="1" value="1" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Electron Jitter Grit</span><output id="jitterVal">0.03</output></div>
+                  <input id="jitterSlider" type="range" min="0" max="0.5" step="0.01" value="0.03" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Retrace Flyback Slash</span><output id="retraceGlitchVal">0.00</output></div>
+                  <input id="retraceGlitchSlider" type="range" min="0" max="0.8" step="0.02" value="0" />
+                </div>
+              </div>
+
+              <div class="card">
+                <h2>3D Projection &amp; CRT Tube Artifacts</h2>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Rutt-Etra Z-Depth</span><output id="ruttDepthVal">0.45</output></div>
+                  <input id="ruttDepthSlider" type="range" min="0" max="1.4" step="0.02" value="0.45" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>3D Auto-Spin Velocity</span><output id="autoSpin3DVal">0.00</output></div>
+                  <input id="autoSpin3DSlider" type="range" min="-2.0" max="2.0" step="0.05" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>3D Tilt X (Pitch)</span><output id="tiltXVal">0 deg</output></div>
+                  <input id="tiltXSlider" type="range" min="-180" max="180" step="1" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>3D Tilt Y (Yaw)</span><output id="tiltYVal">0 deg</output></div>
+                  <input id="tiltYSlider" type="range" min="-180" max="180" step="1" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>3D Tilt Z (Roll)</span><output id="tiltZVal">0 deg</output></div>
+                  <input id="tiltZSlider" type="range" min="-180" max="180" step="1" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>RGB Gun Convergence Split</span><output id="rgbSplitVal">0.12</output></div>
+                  <input id="rgbSplitSlider" type="range" min="0" max="1.5" step="0.02" value="0.12" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Analog CRT Grit / Grain</span><output id="gritVal">0.18</output></div>
+                  <input id="gritSlider" type="range" min="0" max="3.5" step="0.02" value="0.18" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Scanline Mask</span><output id="scanlinesVal">0.22</output></div>
+                  <input id="scanlinesSlider" type="range" min="0" max="1.0" step="0.02" value="0.22" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Glass Barrel Curvature</span><output id="curvatureVal">0.28</output></div>
+                  <input id="curvatureSlider" type="range" min="0" max="1.0" step="0.02" value="0.28" />
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 5: COLOR & GRID -->
+            <section class="tab-pane" data-pane="color">
+              <div class="card">
+                <h2>Phosphor Color &amp; Grading</h2>
+                <label class="field-row">
+                  <span>Phosphor Tube Preset</span>
+                  <select id="phosphorSelect"></select>
+                </label>
+
+                <div class="color-triple">
+                  <label class="color-swatch-box">
+                    <span>Core Tint</span>
+                    <input id="coreColorPicker" type="color" value="#d9ffe6" />
+                  </label>
+                  <label class="color-swatch-box">
+                    <span>Glow Tint</span>
+                    <input id="glowColorPicker" type="color" value="#1aff7a" />
+                  </label>
+                  <label class="color-swatch-box">
+                    <span>CRT Glass</span>
+                    <input id="bgColorPicker" type="color" value="#03110a" />
+                  </label>
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head"><span>Hue Shift</span><output id="hueDegVal">0 deg</output></div>
+                  <input id="hueDegSlider" type="range" min="-180" max="180" step="1" value="0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Saturation</span><output id="saturationVal">1.15</output></div>
+                  <input id="saturationSlider" type="range" min="0" max="2.2" step="0.05" value="1.15" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Contrast</span><output id="contrastVal">1.12</output></div>
+                  <input id="contrastSlider" type="range" min="0.4" max="2.4" step="0.04" value="1.12" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Brightness Offset</span><output id="brightnessVal">0.02</output></div>
+                  <input id="brightnessSlider" type="range" min="-0.3" max="0.35" step="0.01" value="0.02" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Gamma Curve</span><output id="gammaVal">1.05</output></div>
+                  <input id="gammaSlider" type="range" min="0.45" max="2.2" step="0.05" value="1.05" />
+                </div>
+
+                <label class="check-row">
+                  <input id="monochromeToggle" type="checkbox" />
+                  <span>Monochrome B&amp;W Mode</span>
+                </label>
+                <label class="check-row">
+                  <input id="invertColorsToggle" type="checkbox" />
+                  <span>Invert CRT Polarity (Paper / Negative)</span>
+                </label>
+              </div>
+
+              <div class="card">
+                <h2>Overlay Grid (Graticule)</h2>
+                <label class="field-row">
+                  <span>Grid Pattern</span>
+                  <select id="gridStyleSelect"></select>
+                </label>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Grid Opacity</span><output id="gridOpacityVal">0.36</output></div>
+                  <input id="gridOpacitySlider" type="range" min="0" max="1" step="0.02" value="0.36" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Grid Divisions</span><output id="gridDivisionsVal">10</output></div>
+                  <input id="gridDivisionsSlider" type="range" min="4" max="22" step="1" value="10" />
+                </div>
+                <div class="color-triple">
+                  <label class="color-swatch-box">
+                    <span>Grid Tint</span>
+                    <input id="gridColorPicker" type="color" value="#38ff9c" />
+                  </label>
+                </div>
+                <label class="check-row">
+                  <input id="gridLabelsToggle" type="checkbox" checked />
+                  <span>Show Telemetry Overlay Labels</span>
+                </label>
+              </div>
+            </section>
+
+            <!-- TAB 6: FACE & BODY TRACKING + REALTIME SLIDERS -->
+            <section class="tab-pane" data-pane="face">
+              <div id="faceTabCamHost">
+                <div id="faceCamBlock" class="card">
+                  <div class="slider-head">
+                    <h2>Face, Head &amp; Body Camera Tracker</h2>
+                    <button id="detachCamBtn" class="btn btn-accent btn-xs" type="button" title="Pop camera alone into a movable/resizable external window">Pop Out Cam Alone</button>
+                  </div>
+                  <div class="row-actions">
+                    <button id="faceCamToggleBtn" class="btn btn-accent" type="button">Start Camera Tracking</button>
+                    <select id="faceCamSelect" aria-label="Webcam Select"></select>
+                  </div>
+                  <div class="cam-preview-wrap">
+                    <video id="faceCamVideo" playsinline muted></video>
+                    <canvas id="faceCamOverlay" width="320" height="180"></canvas>
+                    <span id="faceCamStatus" class="cam-badge">CAM OFF · DRAG ANY SLIDER TO PREVIEW</span>
+                  </div>
+                  <p class="mono-hint">Right-click any Face/Body slider below OR right-click any control slider in Sound/Image/Render/Distort/Color to link parameters.</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="slider-head">
+                  <h2>Active Parameter Links</h2>
+                  <button id="clearAllLinksBtn" class="btn btn-secondary btn-xs" type="button">Clear All</button>
+                </div>
+                <div id="activeLinksSummary" class="active-links-list"></div>
+              </div>
+
+              <div id="faceTabChannelsHost">
+                <div id="faceChannelCard" class="card">
+                  <div class="slider-head">
+                    <h2>All Live Movements (66 Channels)</h2>
+                    <div class="row-actions">
+                      <button id="detachSlidersBtn" class="btn btn-accent btn-xs" type="button" title="Pop sliders alone into a movable/resizable external window">Pop Out Sliders</button>
+                      <button id="expandFaceChannelsBtn" class="btn btn-secondary btn-xs" type="button" title="Open combined modal with camera + all 66 live sliders">Both</button>
+                    </div>
+                  </div>
+                  <input id="channelSearchInput" type="search" class="search-box" placeholder="Filter e.g. jaw, blink, brow, head, hand..." />
+                  <div id="channelFilterBar" class="filter-chips"></div>
+                  <div id="faceChannelList" class="face-channel-list"></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TAB 7: DEDICATED PRESETS MANAGER -->
+            <section class="tab-pane" data-pane="presets">
+              <div class="card">
+                <h2>Save Current Patch</h2>
+                <div class="row-actions">
+                  <input id="presetNameInput" type="text" placeholder="Patch name (e.g. Kick Spiral)" maxlength="32" />
+                  <select id="presetHotkeyInput" style="width:74px;" aria-label="Preset Hotkey">
+                    <option value="">Key: -</option>
+                    <option value="1">Key 1</option>
+                    <option value="2">Key 2</option>
+                    <option value="3">Key 3</option>
+                    <option value="4">Key 4</option>
+                    <option value="5">Key 5</option>
+                    <option value="6">Key 6</option>
+                    <option value="7">Key 7</option>
+                    <option value="8">Key 8</option>
+                    <option value="9">Key 9</option>
+                    <option value="0">Key 0</option>
+                  </select>
+                </div>
+                <div class="row-actions">
+                  <label class="check-row" style="flex:1;">
+                    <input id="presetIncludeLinksToggle" type="checkbox" checked />
+                    <span>Save Face/Body Links</span>
+                  </label>
+                  <button id="savePresetBtn" class="btn btn-accent" type="button">Save Patch</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h2>Factory Presets (Hotkeys 1–7)</h2>
+                <div id="factoryPresetList" class="user-preset-list"></div>
+              </div>
+
+              <div class="card">
+                <div class="slider-head">
+                  <h2>Saved User Patches</h2>
+                  <div class="row-actions">
+                    <button id="exportPresetsBtn" class="btn btn-secondary btn-xs" type="button">Export JSON</button>
+                    <label class="btn btn-secondary btn-xs file-label" style="flex:0 0 auto;">
+                      Import
+                      <input id="importPresetsInput" type="file" accept=".json,application/json" hidden />
+                    </label>
+                  </div>
+                </div>
+                <div id="userPresetList" class="user-preset-list"></div>
+              </div>
+
+              <div class="card" id="vjDesktopCard">
+                <div class="slider-head">
+                  <h2>VJ Deck, MIDI &amp; Desktop Updates</h2>
+                  <span id="desktopRuntimeBadge" class="badge">Web Studio</span>
+                </div>
+                <div id="midiStatusText" class="mono-hint">MIDI: Connect any controller and click MIDI Learn.</div>
+                <div class="row-actions">
+                  <button id="clearMidiMapBtn" class="btn btn-secondary btn-xs" type="button">Clear MIDI Map</button>
+                  <button id="reloadDesktopBtn" class="btn btn-secondary btn-xs" type="button" title="Reload UI immediately after running git pull">Reload App</button>
+                  <button id="checkUpdateBtn" class="btn btn-accent btn-xs" type="button">Check Updates</button>
+                  <button id="installUpdateBtn" class="btn btn-accent btn-xs hidden" type="button">Restart &amp; Update</button>
+                </div>
+                <div id="desktopUpdateStatus" class="mono-hint"></div>
+              </div>
+            </section>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <!-- EXPANDED POP-UP WINDOW FOR CAMERA + ALL 66 FACE/BODY MOVEMENTS -->
+    <div id="facePopoutModal" class="face-popout-modal hidden" role="dialog" aria-label="Expanded Face &amp; Body Live Tracker Window">
+      <div class="face-popout-window">
+        <div class="face-popout-header">
+          <h2>LIVE FACE, HEAD &amp; BODY MONITOR — ALL 66 TRACKING SLIDERS</h2>
+          <button id="closeFacePopoutBtn" class="btn btn-secondary btn-xs" type="button">Collapse Window ×</button>
+        </div>
+        <div class="face-popout-content">
+          <div id="popoutCamSlot" class="popout-cam-slot"></div>
+          <div id="popoutChannelsSlot" class="popout-channels-slot"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT-CLICK MODULATION ASSIGNMENT CONTEXT MENU -->
+    <div id="sliderContextMenu" class="slider-context-menu hidden" role="dialog" aria-label="Assign Movement Link">
+      <div class="ctx-head">
+        <span id="ctxMenuTitle">Link Parameter</span>
+        <button id="ctxCloseBtn" class="btn btn-secondary btn-xs" type="button">×</button>
+      </div>
+      <div id="ctxMenuSubtitle" class="mono-hint"></div>
+      <input id="ctxSearchInput" type="search" class="search-box" placeholder="Search movement or parameter..." />
+      <select id="ctxTargetSelect" size="7" class="ctx-select"></select>
+      <div class="slider-row">
+        <div class="slider-head"><span>Modulation Depth</span><output id="ctxDepthVal">+0.75</output></div>
+        <input id="ctxDepthSlider" type="range" min="-1.5" max="1.5" step="0.05" value="0.75" />
+      </div>
+      <label class="check-row">
+        <input id="ctxInvertToggle" type="checkbox" />
+        <span>Invert Signal (1 - value)</span>
+      </label>
+      <div class="row-actions">
+        <button id="ctxAssignBtn" class="btn btn-accent" type="button" style="flex:1;">Assign Link</button>
+        <button id="ctxUnlinkBtn" class="btn btn-secondary" type="button">Unlink</button>
+      </div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
