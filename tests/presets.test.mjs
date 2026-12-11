@@ -17,8 +17,10 @@ test('ScopePresetStore manages factory presets, custom patches, hotkeys, and JSO
   const f1 = store.getByHotkey('1');
   assert.equal(f1.id, FACTORY_PRESETS[0].id);
 
-  const saved = store.saveUserPreset('Acid Shred', { renderMode: 'points', monochrome: true }, '9');
+  const saved = store.saveUserPreset('Acid Shred', { renderMode: 'points', monochrome: true, speakerVolume: 0.25, speakerMuted: true }, '9');
   assert.ok(saved.id.startsWith('user-'));
+  assert.equal('speakerVolume' in saved.settings, false);
+  assert.equal('speakerMuted' in saved.settings, false);
   assert.equal(store.getByHotkey('9').name, 'Acid Shred');
 
   store.assignHotkey(saved.id, '0');

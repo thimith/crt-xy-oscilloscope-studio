@@ -9,7 +9,7 @@
     "desktop": "electron .",
     "build:win": "electron-builder --win",
     "build:all": "electron-builder -mwl",
-    "test": "node --test tests/audioEngine.test.mjs tests/imageSampler.test.mjs tests/scopeDistortion.test.mjs tests/graticule.test.mjs tests/presets.test.mjs tests/faceBodyTracker.test.mjs tests/paramModulator.test.mjs tests/objLoader3d.test.mjs tests/midiController.test.mjs"
+    "test": "node --test tests/audioEngine.test.mjs tests/imageSampler.test.mjs tests/scopeDistortion.test.mjs tests/graticule.test.mjs tests/presets.test.mjs tests/faceBodyTracker.test.mjs tests/paramModulator.test.mjs tests/objLoader3d.test.mjs tests/midiController.test.mjs tests/digitInput.test.mjs"
   },
   "keywords": [
     "oscilloscope",

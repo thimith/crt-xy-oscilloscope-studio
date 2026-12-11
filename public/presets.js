@@ -337,6 +337,9 @@ export class ScopePresetStore {
     const cleanName = String(name || '').trim();
     if (!cleanName) return null;
     const clone = JSON.parse(JSON.stringify(settings || {}));
+    // Global listening volume & mute state stay independent of presets and patches
+    delete clone.speakerVolume;
+    delete clone.speakerMuted;
     const linksClone = modLinks ? JSON.parse(JSON.stringify(modLinks)) : null;
     const idx = this.userPresets.findIndex((p) => p.name.toLowerCase() === cleanName.toLowerCase());
     if (idx >= 0) {

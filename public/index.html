@@ -629,6 +629,10 @@
                       <button id="faceCamToggleBtn" class="btn btn-accent" type="button">Start Camera Tracking</button>
                       <select id="faceCamSelect" aria-label="Webcam Select"></select>
                     </div>
+                    <div class="row-actions" style="margin-top:6px;">
+                      <button id="faceCalibrateZeroBtn" class="btn btn-secondary btn-xs" type="button" title="Capture your current natural pose as 0 center (for off-center camera angles)">Set Zero Center</button>
+                      <button id="faceClearZeroBtn" class="btn btn-secondary btn-xs hidden" type="button" title="Reset head/body zero offset back to raw camera center">Reset Zero</button>
+                    </div>
                     <div class="cam-preview-wrap">
                       <video id="faceCamVideo" playsinline muted></video>
                       <canvas id="faceCamOverlay" width="320" height="180"></canvas>

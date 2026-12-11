@@ -109,7 +109,7 @@ export function resolveTrackingChannel(id) {
 }
 
 function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
 
 function applyBipolarAxes(out) {
@@ -135,7 +135,8 @@ export function extractTrackingSignals({
   facialMatrix = null,
   poseLandmarks = null,
   prevSignals = {},
-  prevAnchor = null
+  prevAnchor = null,
+  calibration = null
 } = {}) {
   const out = {};
   for (const ch of FACE_BODY_CHANNELS) {
@@ -204,6 +205,15 @@ export function extractTrackingSignals({
     }
   }
 
+  const rawYaw = yaw;
+  const rawPitch = pitch;
+  const rawRoll = roll;
+  if (calibration) {
+    yaw -= Number(calibration.yaw) || 0;
+    pitch -= Number(calibration.pitch) || 0;
+    roll -= Number(calibration.roll) || 0;
+  }
+
   // Note mirrored webcam convention is natural: yaw norm mapped smoothly
   const maxTurnRad = 0.65;
   out.headYawLeft = clamp01(-yaw / maxTurnRad);
@@ -221,6 +231,7 @@ export function extractTrackingSignals({
 
   // 3. Body & Hands from PoseLandmarker (33 landmarks)
   let bodyVel = 0;
+  let rawShoulderAngle = 0;
   let poseMidX = prevAnchor?.px ?? 0.5;
   let poseMidY = prevAnchor?.py ?? 0.5;
   if (poseLandmarks && poseLandmarks.length >= 25) {
@@ -236,8 +247,11 @@ export function extractTrackingSignals({
       poseMidX = (lShoulder.x + rShoulder.x) * 0.5;
       poseMidY = (lShoulder.y + rShoulder.y) * 0.5;
       const sAngle = Math.atan2(rShoulder.y - lShoulder.y, rShoulder.x - lShoulder.x);
-      out.shoulderTilt = clamp01(0.5 + sAngle / 0.65);
-      out.bodyLean = clamp01(0.5 + (poseMidX - 0.5) * 1.8);
+      rawShoulderAngle = sAngle;
+      const effSAngle = calibration ? sAngle - (Number(calibration.shoulderAngle) || 0) : sAngle;
+      const effMidX = calibration ? poseMidX - (Number(calibration.poseMidXOffset) || 0) : poseMidX;
+      out.shoulderTilt = clamp01(0.5 + effSAngle / 0.65);
+      out.bodyLean = clamp01(0.5 + (effMidX - 0.5) * 1.8);
     }
     if (lWrist && lShoulder) {
       const torsoH = lHip ? Math.max(0.15, Math.abs(lHip.y - lShoulder.y)) : 0.35;
@@ -263,6 +277,13 @@ export function extractTrackingSignals({
 
     return {
       signals: out,
+      rawPose: {
+        yaw: rawYaw,
+        pitch: rawPitch,
+        roll: rawRoll,
+        shoulderAngle: rawShoulderAngle,
+        poseMidXOffset: poseMidX - 0.5
+      },
       anchor: {
         hx: anchorX,
         hy: anchorY,
@@ -280,6 +301,13 @@ export function extractTrackingSignals({
 
   return {
     signals: out,
+    rawPose: {
+      yaw: rawYaw,
+      pitch: rawPitch,
+      roll: rawRoll,
+      shoulderAngle: rawShoulderAngle,
+      poseMidXOffset: poseMidX - 0.5
+    },
     anchor: {
       hx: anchorX,
       hy: anchorY,
@@ -310,6 +338,8 @@ export class FaceBodyTracker {
     this.prevAnchor = null;
     this.latestFaceLandmarks = null;
     this.latestPoseLandmarks = null;
+    this.calibration = null;
+    this.lastRawPose = null;
   }
 
   async initModels() {
@@ -485,6 +515,20 @@ export class FaceBodyTracker {
     this.latestPoseLandmarks = null;
   }
 
+  calibrateZero() {
+    if (!this.lastRawPose) return false;
+    this.calibration = { ...this.lastRawPose };
+    const zeroKeys = ['headYawLeft', 'headYawRight', 'headPitchUp', 'headPitchDown', 'headRollLeft', 'headRollRight'];
+    for (const k of zeroKeys) this.signals[k] = 0;
+    const centerKeys = ['shoulderTilt', 'bodyLean', 'headYawAxis', 'headPitchAxis', 'headRollAxis'];
+    for (const k of centerKeys) this.signals[k] = 0.5;
+    return true;
+  }
+
+  clearCalibration() {
+    this.calibration = null;
+  }
+
   setManualSignal(channelId, value) {
     const ch = resolveTrackingChannel(channelId);
     const neutral = ch?.bipolar ? 0.5 : 0;
@@ -519,9 +563,11 @@ export class FaceBodyTracker {
             facialMatrix: matrix,
             poseLandmarks: this.latestPoseLandmarks,
             prevSignals: this.signals,
-            prevAnchor: this.prevAnchor
+            prevAnchor: this.prevAnchor,
+            calibration: this.calibration
           });
 
+          this.lastRawPose = extracted.rawPose;
           this.prevAnchor = extracted.anchor;
           for (const ch of FACE_BODY_CHANNELS) {
             const liveVal = extracted.signals[ch.id] ?? 0;

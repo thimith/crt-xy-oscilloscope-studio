@@ -23,6 +23,11 @@ import {
   compileMeshToScopeTarget
 } from './objLoader3d.js';
 import {
+  formatParamBoxValue,
+  clampParamDecimals,
+  stepNumericInputText
+} from './digitInput.js';
+import {
   RENDER_MODES,
   PHOSPHOR_PRESETS,
   resolvePhosphorPreset,
@@ -263,6 +268,8 @@ const dom = {
   faceCamRecBtn: document.getElementById('faceCamRecBtn'),
   faceTabRecDot: document.getElementById('faceTabRecDot'),
   faceCamSelect: document.getElementById('faceCamSelect'),
+  faceCalibrateZeroBtn: document.getElementById('faceCalibrateZeroBtn'),
+  faceClearZeroBtn: document.getElementById('faceClearZeroBtn'),
   faceCamVideo: document.getElementById('faceCamVideo'),
   faceCamOverlay: document.getElementById('faceCamOverlay'),
   faceCamStatus: document.getElementById('faceCamStatus'),
@@ -570,12 +577,27 @@ function renderEqButtons() {
   }
 }
 
+function setSliderDomPrecision(el, val, bounds) {
+  if (!el) return;
+  if (!el.dataset.origStep) el.dataset.origStep = el.getAttribute('step') ?? '';
+  const orig = Number(el.dataset.origStep || 0.01);
+  if (!bounds?.integer && Number.isFinite(val) && orig > 0 && Math.abs(Math.round(val / orig) * orig - val) > 1e-6) {
+    el.step = 'any';
+  }
+  el.value = String(val);
+}
+
 function syncAllControlsFromState() {
   for (const [sliderId, outId, key, fmt] of sliderSpecs) {
     const el = document.getElementById(sliderId);
     const out = document.getElementById(outId);
-    if (el && state[key] !== undefined) el.value = String(state[key]);
+    const meta = sliderMetaMap.get(key);
+    const bounds = sliderBounds[key];
+    if (el && state[key] !== undefined) setSliderDomPrecision(el, state[key], bounds);
     if (out && state[key] !== undefined) out.textContent = fmt(state[key]);
+    if (meta?.numEl && document.activeElement !== meta.numEl && state[key] !== undefined) {
+      meta.numEl.value = formatParamBoxValue(state[key], bounds);
+    }
   }
 
   dom.targetSelect.value = state.targetId;
@@ -646,9 +668,13 @@ function applyPreset(preset, { silent = false } = {}) {
   const s = preset.settings || {};
   const preserveExternalAudio = audioEngine.hasLoadedFile() || state.audioSource !== 'synth';
   const audioLockKeys = new Set(['audioSource', 'synthMode', 'ratioId', 'baseFreq', 'fmAmount', 'bpm', 'drive', 'inputGain']);
+  const volumeLockKeys = new Set(['speakerVolume', 'speakerMuted']);
 
   for (const [key, val] of Object.entries(s)) {
     if (key in state && val !== undefined) {
+      if (volumeLockKeys.has(key)) {
+        continue;
+      }
       // Preserve active custom uploaded image or 3D OBJ unless preset wants to switch
       if (key === 'targetId' && ((state.uploadedImage && state.targetId === '__uploaded__') || (state.uploadedObj && state.targetId === '__uploaded_obj__'))) {
         continue;
@@ -908,6 +934,7 @@ async function switchAudioSource(sourceType, opts = {}) {
   } else {
     showBanner(`Audio Patched: ${sourceType.toUpperCase()}`);
   }
+  syncAudioEngineFromState(state);
   redrawGraticule();
 }
 
@@ -922,7 +949,7 @@ let activeChannelCategory = 'all';
 let contextTarget = null; // { mode: 'assign-channel-to-param'|'assign-param-to-channel', paramKey, channelId }
 
 function buildSliderMetadata() {
-  for (const [sliderId, outId, key, fmt] of sliderSpecs) {
+  for (const [sliderId, outId, key, fmt, needsRebuild, needsGrid] of sliderSpecs) {
     const el = document.getElementById(sliderId);
     const out = document.getElementById(outId);
     if (!el) continue;
@@ -930,11 +957,13 @@ function buildSliderMetadata() {
     const max = Number(el.max || 1);
     const step = Number(el.step || 0.01);
     const integer = Number.isInteger(min) && Number.isInteger(max) && Number.isInteger(step);
-    sliderBounds[key] = { min, max, integer };
+    const bounds = { min, max, integer };
+    sliderBounds[key] = bounds;
 
     const rowEl = el.closest('.slider-row');
     const tabName = rowEl?.closest('.tab-pane')?.dataset.pane || '';
-    const headSpan = rowEl?.querySelector('.slider-head span');
+    const headEl = rowEl?.querySelector('.slider-head') || null;
+    const headSpan = headEl?.querySelector('span') || null;
     const label = headSpan ? headSpan.textContent.trim() : key;
     let badgeEl = rowEl?.querySelector('.mod-badge') || null;
     if (!badgeEl && headSpan) {
@@ -951,6 +980,84 @@ function buildSliderMetadata() {
         showBanner(`${label} automation ${nextOn ? 'ON' : 'PAUSED'}`);
       });
       headSpan.appendChild(badgeEl);
+    }
+
+    // Far-right 4-decimal editable Set Value box + Left Modified Live Value readout
+    let numEl = null;
+    if (headEl && out) {
+      let valGroup = headEl.querySelector('.slider-val-group');
+      if (!valGroup) {
+        valGroup = document.createElement('div');
+        valGroup.className = 'slider-val-group';
+        out.classList.add('slider-mod-val', 'hidden');
+        out.title = 'Live modulated value while Face/Body automation is ON';
+        numEl = document.createElement('input');
+        numEl.type = 'text';
+        numEl.inputMode = 'decimal';
+        numEl.className = 'param-num-input';
+        numEl.ariaLabel = `${label} Set Value`;
+        numEl.title = 'Type exact value (up to 4 decimals), or highlight a digit and press ↑/↓ · Double-click to reset default';
+        numEl.value = formatParamBoxValue(state[key], bounds);
+
+        const commitNumValue = (rawNum, { reformatBox = false } = {}) => {
+          const clean = clampParamDecimals(rawNum, bounds);
+          if (clean === null) return;
+          state[key] = clean;
+          setSliderDomPrecision(el, clean, bounds);
+          if (reformatBox) numEl.value = formatParamBoxValue(clean, bounds);
+          if (!modulator.getLink(key) || modulator.getLink(key)?.enabled === false) {
+            out.textContent = fmt(clean);
+          }
+          syncAudioEngineFromState(state);
+          if (needsRebuild) rebuildTargetGeometry();
+          if (needsGrid) redrawGraticule();
+        };
+
+        numEl.addEventListener('input', () => {
+          const txt = numEl.value.trim();
+          if (txt === '' || txt === '-' || txt === '.' || txt === '-.') return;
+          if (/^-?\d*(\.\d{0,4})?$/.test(txt)) {
+            commitNumValue(txt, { reformatBox: false });
+          }
+        });
+        numEl.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const res = stepNumericInputText(
+              numEl.value,
+              numEl.selectionStart ?? numEl.value.length,
+              numEl.selectionEnd ?? numEl.value.length,
+              e.key === 'ArrowUp' ? +1 : -1,
+              { ...bounds, shift: e.shiftKey, fallbackStep: Math.min(0.01, step || 0.01) }
+            );
+            if (!res) return;
+            numEl.value = res.text;
+            numEl.setSelectionRange(res.selStart, res.selEnd);
+            commitNumValue(res.value, { reformatBox: false });
+          } else if (e.key === 'Enter') {
+            commitNumValue(numEl.value, { reformatBox: true });
+            numEl.blur();
+          }
+        });
+        numEl.addEventListener('blur', () => {
+          const parsed = clampParamDecimals(numEl.value, bounds);
+          if (parsed === null) {
+            numEl.value = formatParamBoxValue(state[key], bounds);
+          } else {
+            commitNumValue(parsed, { reformatBox: true });
+          }
+        });
+        numEl.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          const defVal = DEFAULT_STATE[key] !== undefined ? DEFAULT_STATE[key] : Number(el.defaultValue || el.min || 0);
+          commitNumValue(defVal, { reformatBox: true });
+          showBanner(`Reset ${label} → ${formatParamBoxValue(defVal, bounds)}`);
+        });
+
+        valGroup.appendChild(out);
+        valGroup.appendChild(numEl);
+        headEl.appendChild(valGroup);
+      }
     }
 
     // Compact DAW-style inline modulation impact, sensitivity & smooth controls directly inside each parameter card
@@ -1101,6 +1208,7 @@ function buildSliderMetadata() {
       smoothSliderEl,
       smoothValEl,
       modToggleBtn,
+      numEl,
       fmt,
       el
     });
@@ -1320,13 +1428,16 @@ function refreshModulationBadges() {
         }
       }
     }
+    const outEl = document.getElementById(meta.outId);
+    if (outEl) {
+      outEl.classList.toggle('hidden', !isActive);
+    }
     if (!isActive) {
       if (meta.rowEl) {
         meta.rowEl.style.removeProperty('--mod-live');
         meta.rowEl.style.removeProperty('--mod-lo');
         meta.rowEl.style.removeProperty('--mod-hi');
       }
-      const outEl = document.getElementById(meta.outId);
       if (outEl && state[paramKey] !== undefined) {
         outEl.textContent = meta.fmt(state[paramKey]);
       }
@@ -1731,6 +1842,10 @@ function initUI() {
       const val = Number(el.value);
       state[key] = val;
       if (out) out.textContent = fmt(val);
+      const meta = sliderMetaMap.get(key);
+      if (meta?.numEl && document.activeElement !== meta.numEl) {
+        meta.numEl.value = formatParamBoxValue(val, sliderBounds[key]);
+      }
       syncAudioEngineFromState(state);
       if (needsRebuild) rebuildTargetGeometry();
       if (needsGrid) redrawGraticule();
@@ -1738,12 +1853,13 @@ function initUI() {
     el.addEventListener('dblclick', () => {
       const defVal = DEFAULT_STATE[key] !== undefined ? DEFAULT_STATE[key] : Number(el.defaultValue || el.min || 0);
       state[key] = defVal;
-      el.value = String(defVal);
+      setSliderDomPrecision(el, defVal, sliderBounds[key]);
       if (out) out.textContent = fmt(defVal);
+      const meta = sliderMetaMap.get(key);
+      if (meta?.numEl) meta.numEl.value = formatParamBoxValue(defVal, sliderBounds[key]);
       syncAudioEngineFromState(state);
       if (needsRebuild) rebuildTargetGeometry();
       if (needsGrid) redrawGraticule();
-      const meta = sliderMetaMap.get(key);
       showBanner(`Reset ${meta ? meta.label : key} → ${fmt(defVal)}`);
     });
   }
@@ -2705,6 +2821,38 @@ function initUI() {
   if (dom.faceCamRecBtn) {
     dom.faceCamRecBtn.addEventListener('click', () => {
       if (tracker.cameraRunning) dom.faceCamToggleBtn.click();
+    });
+  }
+
+  const updateCalibrationButtons = () => {
+    const calibrated = Boolean(tracker.calibration);
+    if (dom.faceCalibrateZeroBtn) {
+      dom.faceCalibrateZeroBtn.textContent = calibrated ? 'Zero Center ✓' : 'Set Zero Center';
+      dom.faceCalibrateZeroBtn.classList.toggle('btn-accent', calibrated);
+    }
+    dom.faceClearZeroBtn?.classList.toggle('hidden', !calibrated);
+  };
+  if (dom.faceCalibrateZeroBtn) {
+    dom.faceCalibrateZeroBtn.addEventListener('click', () => {
+      const ok = tracker.calibrateZero();
+      updateCalibrationButtons();
+      if (ok) {
+        for (const [chId, entry] of channelDomMap.entries()) {
+          const val = tracker.signals[chId] ?? (entry.ch?.bipolar ? 0.5 : 0);
+          entry.sliderEl.value = val.toFixed(2);
+          entry.valEl.textContent = formatTrackingSignalValue(entry.ch, val);
+        }
+        showBanner('Zero Pose Calibrated — current facing orientation is now 0.00');
+      } else {
+        showBanner('Start Camera Tracking and face the camera first to calibrate Zero Center', 3600);
+      }
+    });
+  }
+  if (dom.faceClearZeroBtn) {
+    dom.faceClearZeroBtn.addEventListener('click', () => {
+      tracker.clearCalibration();
+      updateCalibrationButtons();
+      showBanner('Zero Pose Calibration Cleared (raw camera center)');
     });
   }
 

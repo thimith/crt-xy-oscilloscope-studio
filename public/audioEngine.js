@@ -812,9 +812,14 @@ export class ScopeAudioEngine {
     eqMerger.connect(this.analyserMix);
 
     if (connectToSpeakers) {
+      const spkVol = this.getSpeakerGainScalar();
+      const hearEq = Boolean(this.params.eqHearFiltered);
       this.speakerDryGain = this.audioCtx.createGain();
       this.speakerWetGain = this.audioCtx.createGain();
       this.masterSpeakerGain = this.audioCtx.createGain();
+      this.speakerDryGain.gain.value = hearEq ? 0.0 : 1.0;
+      this.speakerWetGain.gain.value = hearEq ? 1.0 : 0.0;
+      this.masterSpeakerGain.gain.value = spkVol;
       sourceNode.connect(this.speakerDryGain);
       eqMerger.connect(this.speakerWetGain);
       this.speakerDryGain.connect(this.masterSpeakerGain);
@@ -827,10 +832,13 @@ export class ScopeAudioEngine {
       this.analyserMix.connect(this.silentGain);
       this.silentGain.connect(this.audioCtx.destination);
     }
+    this._lastEqKey = '';
     this.syncEqNodes();
   }
 
   teardownAudioGraph({ forgetLoadedFile = false } = {}) {
+    this._lastEqKey = '';
+    this._lastSynthKey = '';
     if (this.fileAudioEl) {
       if (Number.isFinite(this.fileAudioEl.currentTime)) {
         this.lastFileTimeSec = this.fileAudioEl.currentTime;

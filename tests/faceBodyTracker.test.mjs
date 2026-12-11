@@ -55,3 +55,23 @@ test('extractTrackingSignals maps blendshapes, 4x4 facial matrix head angles, an
   assert.ok(signals.handsBalanceAxis < 0.2, 'Left hand raised drives Hands L↔R axis below 0.5');
   assert.ok(signals.armsSpread > 0.4);
 });
+
+test('extractTrackingSignals zeroes off-center head & shoulder posture when calibration offset is active', () => {
+  const yawRad = 0.42;
+  const facialMatrix = new Float32Array([
+    Math.cos(yawRad), 0, -Math.sin(yawRad), 0,
+    0, 1, 0, 0,
+    Math.sin(yawRad), 0, Math.cos(yawRad), 0,
+    0, 0, 0, 1
+  ]);
+  const uncalibrated = extractTrackingSignals({ facialMatrix });
+  assert.ok(uncalibrated.signals.headYawRight > 0.5);
+
+  const calibrated = extractTrackingSignals({
+    facialMatrix,
+    calibration: uncalibrated.rawPose
+  });
+  assert.equal(calibrated.signals.headYawRight, 0);
+  assert.equal(calibrated.signals.headYawLeft, 0);
+  assert.ok(Math.abs(calibrated.signals.headYawAxis - 0.5) < 0.001);
+});
