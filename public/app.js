@@ -140,7 +140,15 @@ const state = {
   gridDivisions: 10,
   gridColor: '#38ff9c',
   gridLabels: true,
-  activePresetId: FACTORY_PRESETS[0].id
+  activePresetId: FACTORY_PRESETS[0].id,
+
+  bgVideoEnabled: false,
+  bgVideoOpacity: 0.48,
+  bgVideoScale: 1.0,
+  bgVideoX: 0.0,
+  bgVideoY: 0.0,
+  bgVideoFeather: 0.42,
+  bgVideoMirror: true
 };
 
 const DEFAULT_STATE = { ...state };
@@ -189,6 +197,23 @@ const dom = {
   synthAudioQuickBtn: document.getElementById('synthAudioQuickBtn'),
   muteAudioBtn: document.getElementById('muteAudioBtn'),
   speakerVolumeSlider: document.getElementById('speakerVolumeSlider'),
+  bgVideoToggleBtn: document.getElementById('bgVideoToggleBtn'),
+  bgVideoOpacitySlider: document.getElementById('bgVideoOpacitySlider'),
+  bgVideoOpacityVal: document.getElementById('bgVideoOpacityVal'),
+  bgVideoSettingsBtn: document.getElementById('bgVideoSettingsBtn'),
+  bgVideoPopover: document.getElementById('bgVideoPopover'),
+  bgVideoResetBtn: document.getElementById('bgVideoResetBtn'),
+  bgVideoPopOpacitySlider: document.getElementById('bgVideoPopOpacitySlider'),
+  bgVideoPopOpacityVal: document.getElementById('bgVideoPopOpacityVal'),
+  bgVideoScaleSlider: document.getElementById('bgVideoScaleSlider'),
+  bgVideoScaleVal: document.getElementById('bgVideoScaleVal'),
+  bgVideoXSlider: document.getElementById('bgVideoXSlider'),
+  bgVideoXVal: document.getElementById('bgVideoXVal'),
+  bgVideoYSlider: document.getElementById('bgVideoYSlider'),
+  bgVideoYVal: document.getElementById('bgVideoYVal'),
+  bgVideoFeatherSlider: document.getElementById('bgVideoFeatherSlider'),
+  bgVideoFeatherVal: document.getElementById('bgVideoFeatherVal'),
+  bgVideoMirrorToggle: document.getElementById('bgVideoMirrorToggle'),
   cpuReadout: document.getElementById('cpuReadout'),
   gpuReadout: document.getElementById('gpuReadout'),
   pauseScopeBtn: document.getElementById('pauseScopeBtn'),
@@ -462,7 +487,13 @@ const sliderSpecs = [
   ['gammaSlider', 'gammaVal', 'gamma', (v) => Number(v).toFixed(2)],
 
   ['gridOpacitySlider', 'gridOpacityVal', 'gridOpacity', (v) => Number(v).toFixed(2), false, true],
-  ['gridDivisionsSlider', 'gridDivisionsVal', 'gridDivisions', (v) => `${Math.round(v)}`, false, true]
+  ['gridDivisionsSlider', 'gridDivisionsVal', 'gridDivisions', (v) => `${Math.round(v)}`, false, true],
+
+  ['bgVideoOpacitySlider', 'bgVideoOpacityVal', 'bgVideoOpacity', (v) => `${Math.round(Number(v) * 100)}%`],
+  ['bgVideoScaleSlider', 'bgVideoScaleVal', 'bgVideoScale', (v) => `${Number(v).toFixed(2)}x`],
+  ['bgVideoXSlider', 'bgVideoXVal', 'bgVideoX', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
+  ['bgVideoYSlider', 'bgVideoYVal', 'bgVideoY', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
+  ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => `${Math.round(Number(v) * 100)}%`]
 ];
 
 function syncAudioEngineFromState(s = state) {
@@ -576,6 +607,15 @@ function syncAllControlsFromState() {
   dom.gridStyleSelect.value = state.gridStyle;
   dom.gridColorPicker.value = state.gridColor;
   dom.gridLabelsToggle.checked = Boolean(state.gridLabels);
+
+  if (dom.bgVideoToggleBtn) {
+    dom.bgVideoToggleBtn.textContent = state.bgVideoEnabled ? 'BG Cam: ON' : 'BG Cam: OFF';
+    dom.bgVideoToggleBtn.classList.toggle('btn-accent', Boolean(state.bgVideoEnabled));
+    dom.bgVideoToggleBtn.setAttribute('aria-pressed', state.bgVideoEnabled ? 'true' : 'false');
+  }
+  if (dom.bgVideoPopOpacitySlider) dom.bgVideoPopOpacitySlider.value = String(state.bgVideoOpacity);
+  if (dom.bgVideoPopOpacityVal) dom.bgVideoPopOpacityVal.textContent = `${Math.round(Number(state.bgVideoOpacity) * 100)}%`;
+  if (dom.bgVideoMirrorToggle) dom.bgVideoMirrorToggle.checked = state.bgVideoMirror !== false;
 
   updateVolumeButtonUI();
   renderEqButtons();
@@ -1042,6 +1082,7 @@ function buildSliderMetadata() {
       modStripEl.appendChild(smoothDial);
       modStripEl.appendChild(modToggleBtn);
       rowEl.appendChild(modStripEl);
+      applyZeroTicks(document);
     }
 
     sliderMetaMap.set(key, {
@@ -1205,6 +1246,7 @@ function buildFaceChannelList() {
       channelDomMap.set(ch.id, { rowEl: row, sliderEl: slider, valEl: valOut, badgeEl: badgeSpan, ch });
     }
   }
+  applyZeroTicks(document);
 }
 
 function filterFaceChannelRows() {
@@ -1906,6 +1948,139 @@ function initUI() {
     });
   }
 
+  // Top-Bar Background Webcam Feed + Soft Edge Blend Controls
+  const updateBgVideoUi = () => {
+    const on = Boolean(state.bgVideoEnabled);
+    if (dom.bgVideoToggleBtn) {
+      dom.bgVideoToggleBtn.textContent = on ? 'BG Cam: ON' : 'BG Cam: OFF';
+      dom.bgVideoToggleBtn.classList.toggle('btn-accent', on);
+      dom.bgVideoToggleBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    const pctText = `${Math.round(Number(state.bgVideoOpacity ?? 0.48) * 100)}%`;
+    if (dom.bgVideoOpacityVal) dom.bgVideoOpacityVal.textContent = pctText;
+    if (dom.bgVideoPopOpacityVal) dom.bgVideoPopOpacityVal.textContent = pctText;
+    if (dom.bgVideoOpacitySlider) dom.bgVideoOpacitySlider.value = String(state.bgVideoOpacity ?? 0.48);
+    if (dom.bgVideoPopOpacitySlider) dom.bgVideoPopOpacitySlider.value = String(state.bgVideoOpacity ?? 0.48);
+  };
+
+  if (dom.bgVideoToggleBtn) {
+    dom.bgVideoToggleBtn.addEventListener('click', async () => {
+      if (state.bgVideoEnabled) {
+        state.bgVideoEnabled = false;
+        updateBgVideoUi();
+        showBanner('Background Camera Feed OFF');
+        return;
+      }
+      state.bgVideoEnabled = true;
+      updateBgVideoUi();
+      const hasLiveVideo =
+        (tracker.cameraRunning || tracker.videoOnlyFallback) &&
+        dom.faceCamVideo?.srcObject &&
+        dom.faceCamVideo.readyState >= 2;
+      if (!hasLiveVideo) {
+        dom.faceCamStatus.textContent = 'STARTING CAMERA FOR BG FEED...';
+        let ok = await tracker.startCamera(dom.faceCamVideo, dom.faceCamSelect?.value || '');
+        if (ok) {
+          await populateFaceCameras();
+          setCameraRecUi(true);
+          dom.faceCamToggleBtn.textContent = 'Stop Camera Tracking';
+          dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS + BG VIDEO';
+        } else {
+          ok = await tracker.startVideoOnlyFallback(dom.faceCamVideo, dom.faceCamSelect?.value || '');
+          if (ok) {
+            dom.faceCamStatus.textContent = 'BG CAM VIDEO ACTIVE (RAW STREAM)';
+          } else {
+            state.bgVideoEnabled = false;
+            updateBgVideoUi();
+            showBanner(tracker.modelError || 'Camera could not be started for BG feed.', 4500);
+            return;
+          }
+        }
+      }
+      showBanner('Background Camera Feed ON · Use Blend ▾ to scale, move & feather');
+    });
+  }
+
+  if (dom.bgVideoSettingsBtn && dom.bgVideoPopover) {
+    dom.bgVideoSettingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = dom.bgVideoPopover.classList.contains('hidden');
+      dom.bgVideoPopover.classList.toggle('hidden', !open);
+      dom.bgVideoSettingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    window.addEventListener('pointerdown', (e) => {
+      if (
+        !dom.bgVideoPopover.classList.contains('hidden') &&
+        !dom.bgVideoPopover.contains(e.target) &&
+        !dom.bgVideoSettingsBtn.contains(e.target)
+      ) {
+        dom.bgVideoPopover.classList.add('hidden');
+        dom.bgVideoSettingsBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  if (dom.bgVideoOpacitySlider) {
+    dom.bgVideoOpacitySlider.addEventListener('input', () => {
+      state.bgVideoOpacity = Number(dom.bgVideoOpacitySlider.value);
+      updateBgVideoUi();
+    });
+  }
+  if (dom.bgVideoPopOpacitySlider) {
+    dom.bgVideoPopOpacitySlider.addEventListener('input', () => {
+      state.bgVideoOpacity = Number(dom.bgVideoPopOpacitySlider.value);
+      updateBgVideoUi();
+    });
+    dom.bgVideoPopOpacitySlider.addEventListener('dblclick', () => {
+      state.bgVideoOpacity = DEFAULT_STATE.bgVideoOpacity;
+      updateBgVideoUi();
+    });
+  }
+  if (dom.bgVideoMirrorToggle) {
+    dom.bgVideoMirrorToggle.addEventListener('change', () => {
+      state.bgVideoMirror = dom.bgVideoMirrorToggle.checked;
+    });
+  }
+  if (dom.bgVideoResetBtn) {
+    dom.bgVideoResetBtn.addEventListener('click', () => {
+      state.bgVideoOpacity = DEFAULT_STATE.bgVideoOpacity;
+      state.bgVideoScale = DEFAULT_STATE.bgVideoScale;
+      state.bgVideoX = DEFAULT_STATE.bgVideoX;
+      state.bgVideoY = DEFAULT_STATE.bgVideoY;
+      state.bgVideoFeather = DEFAULT_STATE.bgVideoFeather;
+      state.bgVideoMirror = DEFAULT_STATE.bgVideoMirror;
+      syncAllControlsFromState();
+      showBanner('BG Video scale/position/feather reset');
+    });
+  }
+
+  // Alt+Drag directly on CRT bezel to reposition background webcam feed visually
+  let bgDrag = null;
+  dom.crtBezel.addEventListener('pointerdown', (e) => {
+    if (!state.bgVideoEnabled || !e.altKey || e.button !== 0) return;
+    const rect = dom.crtBezel.getBoundingClientRect();
+    bgDrag = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: state.bgVideoX,
+      origY: state.bgVideoY,
+      w: Math.max(100, rect.width),
+      h: Math.max(100, rect.height)
+    };
+    dom.crtBezel.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  dom.crtBezel.addEventListener('pointermove', (e) => {
+    if (!bgDrag) return;
+    const dx = (e.clientX - bgDrag.startX) / bgDrag.w;
+    const dy = (bgDrag.startY - e.clientY) / bgDrag.h;
+    state.bgVideoX = Math.max(-1, Math.min(1, Number((bgDrag.origX + dx).toFixed(3))));
+    state.bgVideoY = Math.max(-1, Math.min(1, Number((bgDrag.origY + dy).toFixed(3))));
+    syncAllControlsFromState();
+  });
+  dom.crtBezel.addEventListener('pointerup', () => { bgDrag = null; });
+  dom.crtBezel.addEventListener('pointercancel', () => { bgDrag = null; });
+
   dom.renderModeSelect.addEventListener('change', () => {
     state.renderMode = dom.renderModeSelect.value;
     redrawGraticule();
@@ -2537,6 +2712,10 @@ function initUI() {
     if (tracker.cameraRunning) {
       tracker.stopCamera();
       setCameraRecUi(false);
+      if (state.bgVideoEnabled) {
+        state.bgVideoEnabled = false;
+        updateBgVideoUi();
+      }
       dom.faceCamToggleBtn.textContent = 'Start Camera Tracking';
       dom.faceCamStatus.textContent = 'CAM OFF · DRAG ANY SLIDER TO PREVIEW';
       if (detachedCamVideo) detachedCamVideo.srcObject = null;
@@ -2761,7 +2940,26 @@ function initUI() {
   });
 }
 
+function computeZeroTickPct(el) {
+  const min = Number(el.min === '' ? 0 : el.min);
+  const max = Number(el.max === '' ? 100 : el.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return '50%';
+  if (min < 0 && max > 0) {
+    return `${(((0 - min) / (max - min)) * 100).toFixed(2)}%`;
+  }
+  return '50%';
+}
+
+function applyZeroTicks(doc) {
+  if (!doc) return;
+  const ranges = doc.querySelectorAll('input[type="range"]');
+  for (const el of ranges) {
+    el.style.setProperty('--zero-pct', computeZeroTickPct(el));
+  }
+}
+
 function attachShiftPrecisionSliders(doc) {
+  applyZeroTicks(doc);
   if (!doc || doc.__shiftPrecisionBound) return;
   doc.__shiftPrecisionBound = true;
   let activeDrag = null;
@@ -2995,7 +3193,11 @@ function frame(nowMs) {
       skipComposite: step < subSteps - 1,
       timeSec: subTimeSec,
       pulse: audioSample.transient || audioSample.bass * 0.5,
-      params: runtimeState
+      params: runtimeState,
+      bgVideoEl:
+        runtimeState.bgVideoEnabled && dom.faceCamVideo && dom.faceCamVideo.readyState >= 2
+          ? dom.faceCamVideo
+          : null
     };
     renderer.render(renderPayload);
     if (step === subSteps - 1) lastRenderSnapshot = renderPayload;

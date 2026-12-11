@@ -36,6 +36,40 @@
             <button id="muteAudioBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false">Vol 85%</button>
             <input id="speakerVolumeSlider" type="range" min="0" max="1.5" step="0.02" value="0.85" aria-label="Speaker Volume" />
           </div>
+          <div class="bg-video-strip" title="Composite live webcam behind CRT oscilloscope beam">
+            <button id="bgVideoToggleBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Toggle live camera video behind oscilloscope">BG Cam: OFF</button>
+            <input id="bgVideoOpacitySlider" type="range" min="0" max="1" step="0.01" value="0.48" aria-label="Background Video Opacity" title="Background video opacity (double-click to reset)" />
+            <span id="bgVideoOpacityVal" class="mini-readout">48%</span>
+            <button id="bgVideoSettingsBtn" class="btn btn-secondary btn-xs" type="button" aria-expanded="false" title="Scale, Reposition X/Y &amp; Edge Feather">Blend ▾</button>
+            <div id="bgVideoPopover" class="bg-video-popover hidden" role="dialog" aria-label="Background Camera Blend">
+              <div class="bg-pop-head">
+                <span>BG VIDEO BLEND</span>
+                <button id="bgVideoResetBtn" class="btn btn-secondary btn-xs" type="button">Reset</button>
+              </div>
+              <label class="slider-row compact-pop-slider">
+                <div class="slider-head"><span>Opacity</span><output id="bgVideoPopOpacityVal">48%</output></div>
+                <input id="bgVideoPopOpacitySlider" type="range" min="0" max="1" step="0.01" value="0.48" />
+              </label>
+              <label class="slider-row compact-pop-slider">
+                <div class="slider-head"><span>Scale</span><output id="bgVideoScaleVal">1.00x</output></div>
+                <input id="bgVideoScaleSlider" type="range" min="0.25" max="2.5" step="0.01" value="1.0" />
+              </label>
+              <label class="slider-row compact-pop-slider">
+                <div class="slider-head"><span>Position X</span><output id="bgVideoXVal">0.00</output></div>
+                <input id="bgVideoXSlider" type="range" min="-1" max="1" step="0.01" value="0" />
+              </label>
+              <label class="slider-row compact-pop-slider">
+                <div class="slider-head"><span>Position Y</span><output id="bgVideoYVal">0.00</output></div>
+                <input id="bgVideoYSlider" type="range" min="-1" max="1" step="0.01" value="0" />
+              </label>
+              <label class="slider-row compact-pop-slider">
+                <div class="slider-head"><span>Edge Feather</span><output id="bgVideoFeatherVal">42%</output></div>
+                <input id="bgVideoFeatherSlider" type="range" min="0.02" max="0.95" step="0.01" value="0.42" />
+              </label>
+              <label class="check-row"><input id="bgVideoMirrorToggle" type="checkbox" checked /> Mirror Horizontal</label>
+              <p class="mono-hint">Alt+Drag on CRT screen to reposition · Shift+Drag for 10x fine tune</p>
+            </div>
+          </div>
           <span id="cpuReadout" class="stat-pill cpu-pill" title="Main Thread CPU DSP/Geometry Frame Time &amp; Load">CPU: --</span>
           <span id="gpuReadout" class="stat-pill gpu-pill" title="Hardware WebGL2 GPU Renderer">GPU: ...</span>
           <span id="vertexReadout" class="stat-pill">0 PTS</span>

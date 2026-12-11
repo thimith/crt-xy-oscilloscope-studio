@@ -442,12 +442,32 @@ export class FaceBodyTracker {
         }
       }
       this.cameraRunning = true;
+      this.videoOnlyFallback = false;
       this.lastVideoTime = -1;
       this.modelError = null;
       return true;
     } catch (err) {
       this.modelError = `Camera video playback failed: ${err?.message || err?.name || 'Playback error'}.`;
       this.stopCamera();
+      return false;
+    }
+  }
+
+  async startVideoOnlyFallback(videoEl, deviceId = '') {
+    if (this.stream && videoEl.srcObject === this.stream && videoEl.readyState >= 2) return true;
+    if (!navigator.mediaDevices?.getUserMedia) return false;
+    try {
+      const constraints = deviceId
+        ? { audio: false, video: { deviceId: { ideal: deviceId } } }
+        : { audio: false, video: { facingMode: 'user' } };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      this.stream = stream;
+      this.videoEl = videoEl;
+      videoEl.srcObject = stream;
+      await videoEl.play();
+      this.videoOnlyFallback = true;
+      return true;
+    } catch {
       return false;
     }
   }

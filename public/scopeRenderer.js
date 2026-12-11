@@ -215,10 +215,18 @@ in vec2 vUv;
 
 uniform sampler2D uPersistTex;
 uniform sampler2D uBloomTex;
+uniform sampler2D uBgVideoTex;
 
 uniform vec3 uCoreColor;
 uniform vec3 uGlowColor;
 uniform vec3 uBgColor;
+
+uniform float uBgVideoOpacity;
+uniform float uBgVideoScale;
+uniform vec2 uBgVideoPos;
+uniform float uBgVideoFeather;
+uniform float uBgVideoMirror;
+uniform float uBgVideoAspectComp;
 
 uniform float uBloomAmount;
 uniform float uCurvature;
@@ -287,7 +295,27 @@ void main() {
   float peakHot = max(0.0, (traceG.r * 1.15 + bloomG.r * uBloomAmount * 0.18) - 0.28);
   float coreFactor = pow(peakHot / (1.0 + peakHot * 0.8), 1.7) * 0.72;
 
-  vec3 phosphor = uBgColor
+  vec3 backdrop = uBgColor;
+  if (uBgVideoOpacity > 0.002) {
+    vec2 vidRel = uv - 0.5 - vec2(uBgVideoPos.x, uBgVideoPos.y);
+    vidRel.x *= max(0.2, uBgVideoAspectComp);
+    vec2 vidUv = vidRel / max(0.15, uBgVideoScale) + 0.5;
+    if (uBgVideoMirror > 0.5) {
+      vidUv.x = 1.0 - vidUv.x;
+    }
+    vec2 local = (vidUv - 0.5) * 2.0;
+    float boxDist = max(abs(local.x), abs(local.y));
+    float ellDist = length(local);
+    float feather = clamp(uBgVideoFeather, 0.01, 0.98);
+    float shapeDist = mix(boxDist, ellDist, feather * 0.65);
+    float edgeMask = 1.0 - smoothstep(max(0.0, 1.0 - feather * 1.15), 1.0, shapeDist);
+    if (boxDist < 1.0 && edgeMask > 0.001) {
+      vec3 camRgb = texture(uBgVideoTex, vec2(clamp(vidUv.x, 0.0, 1.0), 1.0 - clamp(vidUv.y, 0.0, 1.0))).rgb;
+      backdrop = mix(uBgColor, camRgb, clamp(uBgVideoOpacity * edgeMask, 0.0, 1.0));
+    }
+  }
+
+  vec3 phosphor = backdrop
     + mapped * uGlowColor * 1.55
     + coreFactor * uCoreColor;
 
@@ -466,6 +494,15 @@ export class ScopeWebGL2Renderer {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
 
+    // 1x1 black placeholder texture + dynamic webcam texture for CRT background blend
+    this.bgVideoTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bgVideoTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+
     gl.bindVertexArray(null);
 
     // Cache all uniform locations once to eliminate per-frame WebGL string lookups
@@ -497,9 +534,16 @@ export class ScopeWebGL2Renderer {
       composite: {
         uPersistTex: u(this.programs.composite, 'uPersistTex'),
         uBloomTex: u(this.programs.composite, 'uBloomTex'),
+        uBgVideoTex: u(this.programs.composite, 'uBgVideoTex'),
         uCoreColor: u(this.programs.composite, 'uCoreColor'),
         uGlowColor: u(this.programs.composite, 'uGlowColor'),
         uBgColor: u(this.programs.composite, 'uBgColor'),
+        uBgVideoOpacity: u(this.programs.composite, 'uBgVideoOpacity'),
+        uBgVideoScale: u(this.programs.composite, 'uBgVideoScale'),
+        uBgVideoPos: u(this.programs.composite, 'uBgVideoPos'),
+        uBgVideoFeather: u(this.programs.composite, 'uBgVideoFeather'),
+        uBgVideoMirror: u(this.programs.composite, 'uBgVideoMirror'),
+        uBgVideoAspectComp: u(this.programs.composite, 'uBgVideoAspectComp'),
         uBloomAmount: u(this.programs.composite, 'uBloomAmount'),
         uCurvature: u(this.programs.composite, 'uCurvature'),
         uRgbSplit: u(this.programs.composite, 'uRgbSplit'),
@@ -588,7 +632,8 @@ export class ScopeWebGL2Renderer {
     skipComposite = false,
     timeSec = 0,
     pulse = 0,
-    params = {}
+    params = {},
+    bgVideoEl = null
   }) {
     if (!this.supported || !this.gl || vertexCount <= 1) return false;
     const gl = this.gl;
@@ -719,7 +764,16 @@ export class ScopeWebGL2Renderer {
 
     if (skipComposite) {
       gl.disable(gl.BLEND);
-      gl.bindVertexArray(null);
+      // 1x1 black placeholder texture + dynamic webcam texture for CRT background blend
+    this.bgVideoTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bgVideoTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+
+    gl.bindVertexArray(null);
       return true;
     }
 
@@ -758,6 +812,23 @@ export class ScopeWebGL2Renderer {
     gl.bindTexture(gl.TEXTURE_2D, bloomB.tex);
     gl.uniform1i(this.loc.composite.uBloomTex, 1);
 
+    const videoEl = bgVideoEl;
+    const bgActive = Boolean(params.bgVideoEnabled && videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.bgVideoTex);
+    if (bgActive) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+    }
+    gl.uniform1i(this.loc.composite.uBgVideoTex, 2);
+    const vidAspect = bgActive ? videoEl.videoWidth / Math.max(1, videoEl.videoHeight) : 4 / 3;
+    const canvasAspect = w / Math.max(1, h);
+    gl.uniform1f(this.loc.composite.uBgVideoOpacity, bgActive ? (params.bgVideoOpacity ?? 0.48) : 0.0);
+    gl.uniform1f(this.loc.composite.uBgVideoScale, params.bgVideoScale ?? 1.0);
+    gl.uniform2f(this.loc.composite.uBgVideoPos, params.bgVideoX ?? 0.0, params.bgVideoY ?? 0.0);
+    gl.uniform1f(this.loc.composite.uBgVideoFeather, params.bgVideoFeather ?? 0.42);
+    gl.uniform1f(this.loc.composite.uBgVideoMirror, params.bgVideoMirror !== false ? 1.0 : 0.0);
+    gl.uniform1f(this.loc.composite.uBgVideoAspectComp, canvasAspect / Math.max(0.2, vidAspect));
+
     const coreRgb = hexToRgbNorm(params.coreColor || '#d9ffe6');
     const glowRgb = hexToRgbNorm(params.glowColor || '#1aff7a');
     const bgRgb = hexToRgbNorm(params.bgColor || '#03110a');
@@ -782,6 +853,15 @@ export class ScopeWebGL2Renderer {
     gl.uniform1f(this.loc.composite.uInvertColors, params.invertColors ? 1.0 : 0.0);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // 1x1 black placeholder texture + dynamic webcam texture for CRT background blend
+    this.bgVideoTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bgVideoTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+
     gl.bindVertexArray(null);
     if (this.activeQueryInFrame && this.timerExt) {
       gl.endQuery(this.timerExt.TIME_ELAPSED_EXT);
