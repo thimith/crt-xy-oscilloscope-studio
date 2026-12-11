@@ -253,6 +253,8 @@ const dom = {
   popoutCamSlot: document.getElementById('popoutCamSlot'),
   popoutChannelsSlot: document.getElementById('popoutChannelsSlot'),
   channelSearchInput: document.getElementById('channelSearchInput'),
+  sliderCardScaleSlider: document.getElementById('sliderCardScaleSlider'),
+  sliderCardScaleVal: document.getElementById('sliderCardScaleVal'),
   channelFilterBar: document.getElementById('channelFilterBar'),
   faceChannelList: document.getElementById('faceChannelList'),
 
@@ -264,6 +266,8 @@ const dom = {
   ctxTargetSelect: document.getElementById('ctxTargetSelect'),
   ctxDepthSlider: document.getElementById('ctxDepthSlider'),
   ctxDepthVal: document.getElementById('ctxDepthVal'),
+  ctxSensitivitySlider: document.getElementById('ctxSensitivitySlider'),
+  ctxSensitivityVal: document.getElementById('ctxSensitivityVal'),
   ctxInvertToggle: document.getElementById('ctxInvertToggle'),
   ctxAssignBtn: document.getElementById('ctxAssignBtn'),
   ctxUnlinkBtn: document.getElementById('ctxUnlinkBtn'),
@@ -888,7 +892,16 @@ function buildSliderMetadata() {
     if (!badgeEl && headSpan) {
       badgeEl = document.createElement('span');
       badgeEl.className = 'mod-badge hidden';
-      badgeEl.title = 'Right-click slider to edit or clear modulation link';
+      badgeEl.title = 'Click to turn automation ON/OFF · Right-click slider to edit';
+      badgeEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const link = modulator.getLink(key);
+        if (!link) return;
+        const nextOn = link.enabled === false;
+        modulator.setLinkEnabled(key, nextOn);
+        refreshModulationBadges();
+        showBanner(`${label} automation ${nextOn ? 'ON' : 'PAUSED'}`);
+      });
       headSpan.appendChild(badgeEl);
     }
 
@@ -935,78 +948,111 @@ function formatTrackingSignalValue(ch, val) {
   return val.toFixed(2);
 }
 
+const channelSectionMap = new Map(); // catId -> sectionEl
+
 function buildFaceChannelList() {
   dom.faceChannelList.innerHTML = '';
   channelDomMap.clear();
-  for (const ch of FACE_BODY_CHANNELS) {
-    const neutral = ch.bipolar ? 0.5 : 0;
-    const row = document.createElement('div');
-    row.className = `channel-row${ch.bipolar ? ' bipolar' : ''}`;
-    row.title = `${ch.description} — Double-click to reset · Right-click to assign`;
+  channelSectionMap.clear();
 
-    const head = document.createElement('div');
-    head.className = 'channel-head';
+  const catGroups = TRACKING_CATEGORIES.filter((c) => c.id !== 'all');
+  for (const cat of catGroups) {
+    const channels = FACE_BODY_CHANNELS.filter((ch) => ch.category === cat.id);
+    if (channels.length === 0) continue;
 
-    const leftTitle = document.createElement('div');
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'channel-name';
-    nameSpan.textContent = ch.label;
-    const catSpan = document.createElement('span');
-    catSpan.className = 'channel-cat';
-    catSpan.textContent = ch.category;
-    const badgeSpan = document.createElement('span');
-    badgeSpan.className = 'mod-badge hidden';
-    leftTitle.appendChild(nameSpan);
-    leftTitle.appendChild(catSpan);
-    leftTitle.appendChild(badgeSpan);
+    const section = document.createElement('section');
+    section.className = 'channel-cat-section';
+    const header = document.createElement('div');
+    header.className = 'channel-cat-header';
+    header.textContent = `${cat.label.replace(/\s*\(\d+\)$/, '')} (${channels.length})`;
+    const grid = document.createElement('div');
+    grid.className = 'channel-cat-grid';
+    section.appendChild(header);
+    section.appendChild(grid);
+    dom.faceChannelList.appendChild(section);
+    channelSectionMap.set(cat.id, section);
 
-    const valOut = document.createElement('span');
-    valOut.className = 'channel-val';
-    valOut.textContent = formatTrackingSignalValue(ch, neutral);
+    for (const ch of channels) {
+      const neutral = ch.bipolar ? 0.5 : 0;
+      const row = document.createElement('div');
+      row.className = `channel-row${ch.bipolar ? ' bipolar' : ''}`;
+      row.title = `${ch.description} — Double-click to reset · Right-click to assign`;
 
-    head.appendChild(leftTitle);
-    head.appendChild(valOut);
+      const head = document.createElement('div');
+      head.className = 'channel-head';
 
-    const slider = document.createElement('input');
-    slider.type = 'range';
-    slider.min = '0';
-    slider.max = '1';
-    slider.step = '0.01';
-    slider.value = String(neutral);
-    slider.ariaLabel = ch.label;
-
-    slider.addEventListener('input', () => {
-      const val = Number(slider.value);
-      valOut.textContent = formatTrackingSignalValue(ch, val);
-      tracker.setManualSignal(ch.id, val);
-    });
-    slider.addEventListener('dblclick', () => {
-      slider.value = String(neutral);
-      valOut.textContent = formatTrackingSignalValue(ch, neutral);
-      tracker.setManualSignal(ch.id, neutral);
-      showBanner(`Reset ${ch.label} → ${formatTrackingSignalValue(ch, neutral)}`);
-    });
-
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      openSliderContextMenu({
-        mode: 'assign-param-to-channel',
-        channelId: ch.id,
-        x: e.clientX,
-        y: e.clientY,
-        targetDoc: row.ownerDocument
+      const leftTitle = document.createElement('div');
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'channel-name';
+      nameSpan.textContent = ch.label;
+      const catSpan = document.createElement('span');
+      catSpan.className = 'channel-cat';
+      catSpan.textContent = ch.category;
+      const badgeSpan = document.createElement('span');
+      badgeSpan.className = 'mod-badge hidden';
+      badgeSpan.title = 'Click to turn automation ON/OFF · Right-click card to assign';
+      badgeSpan.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const links = modulator.getLinksForChannel(ch.id);
+        if (links.length === 0) return;
+        const anyOn = links.some((l) => l.enabled !== false);
+        modulator.setChannelEnabled(ch.id, !anyOn);
+        refreshModulationBadges();
+        showBanner(`${ch.label} automation ${!anyOn ? 'ON' : 'PAUSED'}`);
       });
-    });
+      leftTitle.appendChild(nameSpan);
+      leftTitle.appendChild(catSpan);
+      leftTitle.appendChild(badgeSpan);
 
-    row.appendChild(head);
-    row.appendChild(slider);
-    dom.faceChannelList.appendChild(row);
-    channelDomMap.set(ch.id, { rowEl: row, sliderEl: slider, valEl: valOut, badgeEl: badgeSpan, ch });
+      const valOut = document.createElement('span');
+      valOut.className = 'channel-val';
+      valOut.textContent = formatTrackingSignalValue(ch, neutral);
+
+      head.appendChild(leftTitle);
+      head.appendChild(valOut);
+
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = '1';
+      slider.step = '0.01';
+      slider.value = String(neutral);
+      slider.ariaLabel = ch.label;
+
+      slider.addEventListener('input', () => {
+        const val = Number(slider.value);
+        valOut.textContent = formatTrackingSignalValue(ch, val);
+        tracker.setManualSignal(ch.id, val);
+      });
+      slider.addEventListener('dblclick', () => {
+        slider.value = String(neutral);
+        valOut.textContent = formatTrackingSignalValue(ch, neutral);
+        tracker.setManualSignal(ch.id, neutral);
+        showBanner(`Reset ${ch.label} → ${formatTrackingSignalValue(ch, neutral)}`);
+      });
+
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openSliderContextMenu({
+          mode: 'assign-param-to-channel',
+          channelId: ch.id,
+          x: e.clientX,
+          y: e.clientY,
+          targetDoc: row.ownerDocument
+        });
+      });
+
+      row.appendChild(head);
+      row.appendChild(slider);
+      grid.appendChild(row);
+      channelDomMap.set(ch.id, { rowEl: row, sliderEl: slider, valEl: valOut, badgeEl: badgeSpan, ch });
+    }
   }
 }
 
 function filterFaceChannelRows() {
   const q = (dom.channelSearchInput.value || '').trim().toLowerCase();
+  const visiblePerCat = new Map();
   for (const { rowEl, ch } of channelDomMap.values()) {
     const catOk = activeChannelCategory === 'all' || ch.category === activeChannelCategory;
     const textOk =
@@ -1015,7 +1061,12 @@ function filterFaceChannelRows() {
       ch.id.toLowerCase().includes(q) ||
       ch.description.toLowerCase().includes(q) ||
       ch.category.toLowerCase().includes(q);
-    rowEl.classList.toggle('hidden', !(catOk && textOk));
+    const vis = catOk && textOk;
+    rowEl.classList.toggle('hidden', !vis);
+    if (vis) visiblePerCat.set(ch.category, (visiblePerCat.get(ch.category) || 0) + 1);
+  }
+  for (const [catId, sectionEl] of channelSectionMap.entries()) {
+    sectionEl.classList.toggle('hidden', !visiblePerCat.get(catId));
   }
 }
 
@@ -1023,15 +1074,21 @@ function refreshModulationBadges() {
   // Update badges on every oscilloscope parameter slider
   for (const [paramKey, meta] of sliderMetaMap.entries()) {
     const link = modulator.getLink(paramKey);
-    if (meta.rowEl) meta.rowEl.classList.toggle('is-linked', Boolean(link));
+    const isActive = Boolean(link && link.enabled !== false);
+    if (meta.rowEl) {
+      meta.rowEl.classList.toggle('is-linked', isActive);
+      meta.rowEl.classList.toggle('is-bypassed', Boolean(link && !isActive));
+    }
     if (meta.badgeEl) {
       if (link) {
         const ch = resolveTrackingChannel(link.channelId);
-        meta.badgeEl.textContent = `⚡ ${ch ? ch.label : link.channelId}`;
+        meta.badgeEl.textContent = isActive ? `⚡ ${ch ? ch.label : link.channelId}` : `⏸ ${ch ? ch.label : link.channelId} (OFF)`;
         meta.badgeEl.classList.remove('hidden');
       } else {
         meta.badgeEl.textContent = '';
         meta.badgeEl.classList.add('hidden');
+      }
+      if (!isActive) {
         if (meta.rowEl) {
           meta.rowEl.style.removeProperty('--mod-live');
           meta.rowEl.style.removeProperty('--mod-lo');
@@ -1048,13 +1105,16 @@ function refreshModulationBadges() {
   // Update badges on every Face & Body channel row
   for (const [channelId, entry] of channelDomMap.entries()) {
     const links = modulator.getLinksForChannel(channelId);
-    entry.rowEl.classList.toggle('linked', links.length > 0);
+    const anyOn = links.some((l) => l.enabled !== false);
+    entry.rowEl.classList.toggle('linked', links.length > 0 && anyOn);
+    entry.rowEl.classList.toggle('linked-bypassed', links.length > 0 && !anyOn);
     if (links.length > 0) {
       const firstMeta = sliderMetaMap.get(links[0].paramKey);
+      const prefix = anyOn ? '→' : '⏸ OFF';
       entry.badgeEl.textContent =
         links.length === 1
-          ? `→ ${firstMeta ? firstMeta.label : links[0].paramKey}`
-          : `→ ${links.length} params`;
+          ? `${prefix} ${firstMeta ? firstMeta.label : links[0].paramKey}`
+          : `${prefix} (${links.length})`;
       entry.badgeEl.classList.remove('hidden');
     } else {
       entry.badgeEl.textContent = '';
@@ -1077,10 +1137,28 @@ function refreshModulationBadges() {
   for (const [paramKey, cfg] of entries) {
     const meta = sliderMetaMap.get(paramKey);
     const ch = resolveTrackingChannel(cfg.channelId);
+    const sensVal = Number(cfg.sensitivity ?? 1.0);
+    const isEnabled = cfg.enabled !== false;
     const item = document.createElement('div');
-    item.className = 'active-link-item';
+    item.className = `active-link-item${isEnabled ? '' : ' is-bypassed'}`;
+
+    const topRow = document.createElement('div');
+    topRow.className = 'active-link-top';
     const text = document.createElement('span');
     text.textContent = `${ch ? ch.label : cfg.channelId} → ${meta ? meta.label : paramKey} (${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}%)`;
+
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `btn btn-xs ${isEnabled ? 'btn-accent' : 'btn-secondary'}`;
+    toggleBtn.textContent = isEnabled ? 'ON' : 'OFF';
+    toggleBtn.title = 'Turn automation ON or OFF temporarily without unlinking';
+    toggleBtn.addEventListener('click', () => {
+      modulator.setLinkEnabled(paramKey, !isEnabled);
+      refreshModulationBadges();
+    });
+
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'btn btn-secondary btn-xs';
@@ -1089,8 +1167,44 @@ function refreshModulationBadges() {
       modulator.clearLink(paramKey);
       refreshModulationBadges();
     });
-    item.appendChild(text);
-    item.appendChild(del);
+    actions.appendChild(toggleBtn);
+    actions.appendChild(del);
+    topRow.appendChild(text);
+    topRow.appendChild(actions);
+
+    const sensRow = document.createElement('div');
+    sensRow.className = 'active-link-sens';
+    const sensLabel = document.createElement('span');
+    sensLabel.textContent = 'Sensitivity';
+    const sensSlider = document.createElement('input');
+    sensSlider.type = 'range';
+    sensSlider.min = '0.1';
+    sensSlider.max = '4.0';
+    sensSlider.step = '0.05';
+    sensSlider.value = String(sensVal);
+    sensSlider.title = 'Double-click to reset sensitivity to 1.00x';
+    const sensOut = document.createElement('output');
+    sensOut.textContent = `${sensVal.toFixed(2)}x`;
+    sensSlider.addEventListener('input', () => {
+      const nextS = Number(sensSlider.value);
+      cfg.sensitivity = nextS;
+      sensOut.textContent = `${nextS.toFixed(2)}x`;
+      modulator.persist();
+      saveDesktopConfig();
+    });
+    sensSlider.addEventListener('dblclick', () => {
+      cfg.sensitivity = 1.0;
+      sensSlider.value = '1';
+      sensOut.textContent = '1.00x';
+      modulator.persist();
+      saveDesktopConfig();
+    });
+    sensRow.appendChild(sensLabel);
+    sensRow.appendChild(sensSlider);
+    sensRow.appendChild(sensOut);
+
+    item.appendChild(topRow);
+    item.appendChild(sensRow);
     dom.activeLinksSummary.appendChild(item);
   }
 }
@@ -1145,6 +1259,7 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
     dom.ctxMenuTitle.textContent = `Link Slider: ${meta ? meta.label : paramKey}`;
     dom.ctxMenuSubtitle.textContent = 'Choose a Head, Body, or Facial movement driver:';
     dom.ctxDepthSlider.value = String(existing ? existing.amount : 0.75);
+    if (dom.ctxSensitivitySlider) dom.ctxSensitivitySlider.value = String(existing?.sensitivity ?? 1.0);
     dom.ctxInvertToggle.checked = Boolean(existing?.invert);
     dom.ctxUnlinkBtn.classList.toggle('hidden', !existing);
   } else {
@@ -1153,11 +1268,15 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
     dom.ctxMenuTitle.textContent = `Assign Movement: ${ch ? ch.label : channelId}`;
     dom.ctxMenuSubtitle.textContent = 'Choose the Oscilloscope parameter to drive:';
     dom.ctxDepthSlider.value = String(existing ? existing.amount : 0.75);
+    if (dom.ctxSensitivitySlider) dom.ctxSensitivitySlider.value = String(existing?.sensitivity ?? 1.0);
     dom.ctxInvertToggle.checked = Boolean(existing?.invert);
     dom.ctxUnlinkBtn.classList.toggle('hidden', !existing);
   }
   const dVal = Number(dom.ctxDepthSlider.value);
   dom.ctxDepthVal.textContent = `${dVal >= 0 ? '+' : ''}${dVal.toFixed(2)}`;
+  if (dom.ctxSensitivitySlider && dom.ctxSensitivityVal) {
+    dom.ctxSensitivityVal.textContent = `${Number(dom.ctxSensitivitySlider.value).toFixed(2)}x`;
+  }
 
   populateContextTargetOptions();
 
@@ -1942,6 +2061,29 @@ function initUI() {
 
   dom.channelSearchInput.addEventListener('input', filterFaceChannelRows);
 
+  const applySliderCardScale = (pxRaw) => {
+    const px = Math.max(95, Math.min(240, Number(pxRaw) || 126));
+    const ratio = Math.max(0.78, Math.min(1.5, px / 126));
+    dom.faceChannelCard.style.setProperty('--slider-card-w', `${px}px`);
+    dom.faceChannelCard.style.setProperty('--card-scale', ratio.toFixed(3));
+    if (dom.sliderCardScaleSlider) dom.sliderCardScaleSlider.value = String(px);
+    if (dom.sliderCardScaleVal) dom.sliderCardScaleVal.textContent = `${px}px`;
+  };
+  try {
+    const savedScale = window.localStorage?.getItem('oscilloscope_slider_card_w');
+    if (savedScale) applySliderCardScale(savedScale);
+  } catch {}
+  if (dom.sliderCardScaleSlider) {
+    dom.sliderCardScaleSlider.addEventListener('input', () => {
+      applySliderCardScale(dom.sliderCardScaleSlider.value);
+      try { window.localStorage?.setItem('oscilloscope_slider_card_w', dom.sliderCardScaleSlider.value); } catch {}
+    });
+    dom.sliderCardScaleSlider.addEventListener('dblclick', () => {
+      applySliderCardScale(126);
+      try { window.localStorage?.setItem('oscilloscope_slider_card_w', '126'); } catch {}
+    });
+  }
+
   const makeFloatingDraggable = (panelEl, handleEl) => {
     let dragging = false;
     let ox = 0;
@@ -2232,24 +2374,34 @@ function initUI() {
     const d = Number(dom.ctxDepthSlider.value);
     dom.ctxDepthVal.textContent = `${d >= 0 ? '+' : ''}${d.toFixed(2)}`;
   });
+  if (dom.ctxSensitivitySlider && dom.ctxSensitivityVal) {
+    dom.ctxSensitivitySlider.addEventListener('input', () => {
+      dom.ctxSensitivityVal.textContent = `${Number(dom.ctxSensitivitySlider.value).toFixed(2)}x`;
+    });
+    dom.ctxSensitivitySlider.addEventListener('dblclick', () => {
+      dom.ctxSensitivitySlider.value = '1';
+      dom.ctxSensitivityVal.textContent = '1.00x';
+    });
+  }
 
   const applyContextAssignment = () => {
     if (!contextTarget) return;
     const chosenVal = dom.ctxTargetSelect.value;
     if (!chosenVal) return;
     const amount = Number(dom.ctxDepthSlider.value) || 0.75;
+    const sensitivity = dom.ctxSensitivitySlider ? Number(dom.ctxSensitivitySlider.value) || 1.0 : 1.0;
     const invert = dom.ctxInvertToggle.checked;
 
     if (contextTarget.mode === 'assign-channel-to-param') {
-      modulator.assignLink(contextTarget.paramKey, chosenVal, { amount, invert });
+      modulator.assignLink(contextTarget.paramKey, chosenVal, { amount, sensitivity, invert });
       const ch = resolveTrackingChannel(chosenVal);
       const meta = sliderMetaMap.get(contextTarget.paramKey);
-      showBanner(`Linked ${ch ? ch.label : chosenVal} → ${meta ? meta.label : contextTarget.paramKey}`);
+      showBanner(`Linked ${ch ? ch.label : chosenVal} → ${meta ? meta.label : contextTarget.paramKey} (${sensitivity.toFixed(2)}x)`);
     } else {
-      modulator.assignLink(chosenVal, contextTarget.channelId, { amount, invert });
+      modulator.assignLink(chosenVal, contextTarget.channelId, { amount, sensitivity, invert });
       const ch = resolveTrackingChannel(contextTarget.channelId);
       const meta = sliderMetaMap.get(chosenVal);
-      showBanner(`Linked ${ch ? ch.label : contextTarget.channelId} → ${meta ? meta.label : chosenVal}`);
+      showBanner(`Linked ${ch ? ch.label : contextTarget.channelId} → ${meta ? meta.label : chosenVal} (${sensitivity.toFixed(2)}x)`);
     }
     refreshModulationBadges();
     closeSliderContextMenu();
@@ -2413,16 +2565,19 @@ function frame(nowMs) {
     }
   }
 
-  // Only allocate/evaluate modulated runtime state when Face/Body parameter links exist
+  // Only allocate/evaluate modulated runtime state when enabled Face/Body parameter links exist
   let hasLinks = false;
-  for (const _k in modulator.links) {
-    hasLinks = true;
-    break;
+  for (const k in modulator.links) {
+    if (modulator.links[k]?.enabled !== false) {
+      hasLinks = true;
+      break;
+    }
   }
   const runtimeState = hasLinks ? modulator.evaluateState(state, trackingSignals, sliderBounds) : state;
   if (hasLinks) {
     syncAudioEngineFromState(runtimeState);
     for (const paramKey in modulator.links) {
+      if (modulator.links[paramKey]?.enabled === false) continue;
       const meta = sliderMetaMap.get(paramKey);
       const outEl = meta ? document.getElementById(meta.outId) : null;
       if (meta && outEl) {

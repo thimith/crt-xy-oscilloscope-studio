@@ -51,3 +51,26 @@ test('ParamModulator evaluates bipolar opposite-axis channels symmetrically arou
   assert.equal(mod.evaluateState(baseState, { headYawAxis: 1.0 }, bounds).tiltY, 180);
   assert.equal(mod.evaluateState(baseState, { headYawAxis: 0.0 }, bounds).tiltY, -180);
 });
+
+test('ParamModulator applies per-link sensitivity scaling finely (<1x) and amplified (>1x)', () => {
+  const mod = new ParamModulator(createMockStorage());
+  mod.assignLink('tiltX', 'headPitchAxis', { amount: 1.0, sensitivity: 0.4, invert: false });
+  mod.assignLink('audioWarp', 'jawOpen', { amount: 1.0, sensitivity: 2.5, invert: false });
+
+  const baseState = { tiltX: 0, audioWarp: 0 };
+  const bounds = {
+    tiltX: { min: -100, max: 100, integer: true },
+    audioWarp: { min: 0, max: 1, integer: false }
+  };
+
+  // Full +1.0 pitch tilt with 0.4x sensitivity yields +40 instead of +100
+  assert.equal(mod.evaluateState(baseState, { headPitchAxis: 1.0, jawOpen: 0 }, bounds).tiltX, 40);
+  // Subtle 0.25 jawOpen with 2.5x sensitivity yields 0.625 warp
+  assert.ok(Math.abs(mod.evaluateState(baseState, { headPitchAxis: 0.5, jawOpen: 0.25 }, bounds).audioWarp - 0.625) < 0.001);
+
+  // Turning off link temporarily pauses modulation while retaining settings
+  mod.setLinkEnabled('tiltX', false);
+  assert.equal(mod.evaluateState(baseState, { headPitchAxis: 1.0, jawOpen: 0.25 }, bounds).tiltX, 0);
+  mod.setChannelEnabled('headPitchAxis', true);
+  assert.equal(mod.evaluateState(baseState, { headPitchAxis: 1.0, jawOpen: 0.25 }, bounds).tiltX, 40);
+});

@@ -38,19 +38,42 @@ export class ParamModulator {
     }
   }
 
-  assignLink(paramKey, channelId, { amount = 0.75, invert = false } = {}) {
+  assignLink(paramKey, channelId, { amount = 0.75, sensitivity = 1.0, invert = false, enabled = true } = {}) {
     if (!paramKey) return null;
     if (!channelId) {
       return this.clearLink(paramKey);
     }
     const clampedAmount = Math.max(-1.5, Math.min(1.5, Number(amount) || 0.75));
+    const clampedSens = Math.max(0.1, Math.min(4.0, Number(sensitivity ?? 1.0) || 1.0));
     this.links[paramKey] = {
       channelId: String(channelId),
       amount: clampedAmount,
-      invert: Boolean(invert)
+      sensitivity: clampedSens,
+      invert: Boolean(invert),
+      enabled: enabled !== false
     };
     this.persist();
     return this.links[paramKey];
+  }
+
+  setLinkEnabled(paramKey, enabled) {
+    const cfg = this.links[paramKey];
+    if (!cfg) return false;
+    cfg.enabled = Boolean(enabled);
+    this.persist();
+    return cfg.enabled;
+  }
+
+  setChannelEnabled(channelId, enabled) {
+    let changed = false;
+    for (const cfg of Object.values(this.links)) {
+      if (cfg && cfg.channelId === channelId) {
+        cfg.enabled = Boolean(enabled);
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
+    return changed;
   }
 
   clearLink(paramKey) {
@@ -93,19 +116,21 @@ export class ParamModulator {
   evaluateState(baseState, signals = {}, sliderBounds = {}) {
     const out = { ...baseState };
     for (const [paramKey, cfg] of Object.entries(this.links)) {
-      if (!cfg || !cfg.channelId || !(paramKey in baseState)) continue;
+      if (!cfg || !cfg.channelId || cfg.enabled === false || !(paramKey in baseState)) continue;
       const bounds = sliderBounds[paramKey];
       if (!bounds) continue;
       const ch = resolveTrackingChannel(cfg.channelId);
       const rawSig = Math.max(0, Math.min(1, Number(signals[cfg.channelId] ?? (ch?.bipolar ? 0.5 : 0))));
+      const sens = Math.max(0.1, Math.min(4.0, Number(cfg.sensitivity ?? 1.0)));
       const span = bounds.max - bounds.min;
       let val;
       if (ch?.bipolar) {
-        const signed = (rawSig - 0.5) * 2.0; // -1..+1 centered at 0
+        const signed = Math.max(-1, Math.min(1, (rawSig - 0.5) * 2.0 * sens)); // -1..+1 scaled by sensitivity
         const directed = cfg.invert ? -signed : signed;
         val = Number(baseState[paramKey]) + directed * cfg.amount * span * 0.5;
       } else {
-        const sig = cfg.invert ? 1 - rawSig : rawSig;
+        const scaled = Math.max(0, Math.min(1, rawSig * sens));
+        const sig = cfg.invert ? 1 - scaled : scaled;
         val = Number(baseState[paramKey]) + sig * cfg.amount * span;
       }
       val = Math.max(bounds.min, Math.min(bounds.max, val));

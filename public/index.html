@@ -618,10 +618,17 @@
                     <h2>All Movements (76 · 10 Dual Axes)</h2>
                     <div class="row-actions">
                       <button id="detachSlidersBtn" class="btn btn-accent btn-xs" type="button" title="Pop sliders alone into a movable/resizable external window">Pop Out Sliders</button>
-                      <button id="expandFaceChannelsBtn" class="btn btn-secondary btn-xs" type="button" title="Open combined modal with camera + all 66 live sliders">Both</button>
+                      <button id="expandFaceChannelsBtn" class="btn btn-secondary btn-xs" type="button" title="Open combined modal with camera + all 76 live sliders">Both</button>
                     </div>
                   </div>
-                  <input id="channelSearchInput" type="search" class="search-box" placeholder="Filter e.g. jaw, blink, brow, head, hand..." />
+                  <div class="slider-tools-row">
+                    <input id="channelSearchInput" type="search" class="search-box" style="flex:1;" placeholder="Filter e.g. jaw, blink, brow, head, hand..." />
+                    <label class="card-scale-control" title="Resize slider tiles inside pop-out / rack">
+                      <span>Size</span>
+                      <input id="sliderCardScaleSlider" type="range" min="95" max="240" step="5" value="126" aria-label="Slider Card Size" />
+                      <output id="sliderCardScaleVal">126px</output>
+                    </label>
+                  </div>
                   <div id="channelFilterBar" class="filter-chips"></div>
                   <div id="faceChannelList" class="face-channel-list"></div>
                 </div>
@@ -700,7 +707,7 @@
     <div id="facePopoutModal" class="face-popout-modal hidden" role="dialog" aria-label="Expanded Face &amp; Body Live Tracker Window">
       <div class="face-popout-window">
         <div class="face-popout-header">
-          <h2>LIVE FACE, HEAD &amp; BODY MONITOR — ALL 66 TRACKING SLIDERS</h2>
+          <h2>LIVE FACE, HEAD &amp; BODY MONITOR — ALL 76 SLIDERS BY CATEGORY</h2>
           <button id="closeFacePopoutBtn" class="btn btn-secondary btn-xs" type="button">Collapse Window ×</button>
         </div>
         <div class="face-popout-content">
@@ -722,6 +729,10 @@
       <div class="slider-row">
         <div class="slider-head"><span>Modulation Depth</span><output id="ctxDepthVal">+0.75</output></div>
         <input id="ctxDepthSlider" type="range" min="-1.5" max="1.5" step="0.05" value="0.75" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Movement Sensitivity (Fine ↔ Fast)</span><output id="ctxSensitivityVal">1.00x</output></div>
+        <input id="ctxSensitivitySlider" type="range" min="0.1" max="4.0" step="0.05" value="1.0" />
       </div>
       <label class="check-row">
         <input id="ctxInvertToggle" type="checkbox" />
