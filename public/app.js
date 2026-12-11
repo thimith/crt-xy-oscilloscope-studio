@@ -1794,7 +1794,11 @@ function initUI() {
     window.crtDesktop.getInfo().then((info) => {
       if (dom.desktopRuntimeBadge && info) {
         const count = info.displays?.length || 1;
-        dom.desktopRuntimeBadge.textContent = `Desktop v${info.version} · ${count} Display${count > 1 ? 's' : ''}`;
+        const modeTag = info.isPackaged ? 'Desktop' : 'Repo';
+        dom.desktopRuntimeBadge.textContent = `${modeTag} v${info.version} · ${count} Monitor${count > 1 ? 's' : ''}`;
+      }
+      if (dom.checkUpdateBtn && info && !info.isPackaged) {
+        dom.checkUpdateBtn.textContent = 'Pull Git Updates';
       }
     });
     window.crtDesktop.onUpdateStatus?.((st) => {

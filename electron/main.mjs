@@ -119,9 +119,19 @@ async function createStudioWindow() {
   attachWindowOpenPolicy(mainWindow);
   await mainWindow.loadURL(serverHandle.url);
 
-  updaterApi = await initDesktopUpdater(app, (status) => {
-    sendToMain('desktop:updateStatus', status);
-  });
+  updaterApi = await initDesktopUpdater(
+    app,
+    (status) => {
+      sendToMain('desktop:updateStatus', status);
+    },
+    {
+      reloadMainWindow: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.reloadIgnoringCache();
+        }
+      }
+    }
+  );
 
   if (process.argv.includes('--smoke-test')) {
     const ok = await mainWindow.webContents.executeJavaScript(
