@@ -17,10 +17,11 @@ test('ScopePresetStore manages factory presets, custom patches, hotkeys, and JSO
   // Factory presets should not claim numeric hotkeys so User Patches never clash
   assert.equal(store.getByHotkey('1'), null);
 
-  const saved = store.saveUserPreset('Acid Shred', { renderMode: 'points', monochrome: true, speakerVolume: 0.25, speakerMuted: true }, '9');
+  const saved = store.saveUserPreset('Acid Shred', { renderMode: 'points', monochrome: true, speakerVolume: 0.25, speakerMuted: true, scopePaused: true }, '9');
   assert.ok(saved.id.startsWith('user-'));
   assert.equal('speakerVolume' in saved.settings, false);
   assert.equal('speakerMuted' in saved.settings, false);
+  assert.equal('scopePaused' in saved.settings, false);
   assert.equal(store.getByHotkey('9').name, 'Acid Shred');
 
   store.assignHotkey(saved.id, '0');

@@ -337,9 +337,10 @@ export class ScopePresetStore {
     const cleanName = String(name || '').trim();
     if (!cleanName) return null;
     const rawCopy = { ...(settings || {}) };
-    // Never serialize heavy raw media blobs or global listening volume into presets
+    // Never serialize heavy raw media blobs, global listening volume, or live Pause Viewer state
     delete rawCopy.speakerVolume;
     delete rawCopy.speakerMuted;
+    delete rawCopy.scopePaused;
     delete rawCopy.uploadedImage;
     delete rawCopy.uploadedObj;
     delete rawCopy.uploadedGlb;

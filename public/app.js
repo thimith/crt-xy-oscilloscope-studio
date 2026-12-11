@@ -774,6 +774,10 @@ function syncAllControlsFromState() {
   if (dom.bgVideoPopOpacityVal) dom.bgVideoPopOpacityVal.textContent = `${Math.round(Number(state.bgVideoOpacity) * 100)}%`;
   if (dom.bgVideoMirrorToggle) dom.bgVideoMirrorToggle.checked = state.bgVideoMirror !== false;
   if (dom.viewerRatioSelect) dom.viewerRatioSelect.value = state.viewerRatio || 'auto';
+  if (dom.pauseScopeBtn) {
+    dom.pauseScopeBtn.textContent = state.scopePaused ? 'Resume' : 'Pause Viewer';
+    dom.pauseScopeBtn.classList.toggle('btn-accent', Boolean(state.scopePaused));
+  }
 
   updateVolumeButtonUI();
   renderEqButtons();
@@ -804,12 +808,12 @@ function applyPreset(preset, { silent = false } = {}) {
   const s = preset.settings || {};
   const preserveExternalAudio = audioEngine.hasLoadedFile() || state.audioSource !== 'synth';
   const audioLockKeys = new Set(['audioSource', 'synthMode', 'ratioId', 'baseFreq', 'fmAmount', 'bpm', 'drive', 'inputGain']);
-  const volumeLockKeys = new Set(['speakerVolume', 'speakerMuted']);
+  const sessionLockKeys = new Set(['speakerVolume', 'speakerMuted', 'scopePaused']);
   const incomingIsCustom3D = s.targetId === '__uploaded_glb__' || s.targetId === '__uploaded_obj__' || Boolean(s.uploaded3dMeta);
 
   for (const [key, val] of Object.entries(s)) {
     if (key in state && val !== undefined) {
-      if (volumeLockKeys.has(key)) {
+      if (sessionLockKeys.has(key)) {
         continue;
       }
       // Preserve active uploaded image ONLY when switching generic 2D/synth patches; allow explicit 3D targets & custom 3D patches
