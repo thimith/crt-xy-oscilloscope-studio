@@ -151,7 +151,19 @@
             <!-- TAB 1: SOUND -->
             <section class="tab-pane active" data-pane="sound">
               <div class="card">
-                <h2>Audio Source Patch</h2>
+                <h2>Audio Source &amp; Wave / LFO Studio</h2>
+                <div class="synth-vis-box">
+                  <div class="synth-vis-head">
+                    <span class="synth-vis-title">SYNTH WAVE &amp; LFO VISUALIZER</span>
+                    <span class="synth-vis-legend">
+                      <i class="dot-x"></i>Wave X
+                      <i class="dot-y"></i>Wave Y
+                      <i class="dot-l1"></i>LFO 1
+                      <i class="dot-l2"></i>LFO 2
+                    </span>
+                  </div>
+                  <canvas id="synthWaveCanvas" class="synth-wave-canvas" width="430" height="84" title="Live Synth Wave X/Y, Wavefold, LFO 1 &amp; LFO 2 Modulators"></canvas>
+                </div>
                 <div class="source-grid">
                   <button class="pill-btn active" data-audio-source="synth" type="button">Modular Synth</button>
                   <button class="pill-btn" data-audio-source="file" type="button">Audio File</button>
@@ -183,6 +195,7 @@
                 </div>
 
                 <div id="synthControls" class="sub-box">
+                  <div class="slider-head" style="margin-bottom:4px;"><span style="color:var(--accent-phosphor);font-weight:700;">WAVE &amp; LFO MODULATORS (DRIVES KNOBS + SYNTH XY)</span></div>
                   <label class="field-row">
                     <span>Waveform Topology</span>
                     <select id="synthModeSelect"></select>

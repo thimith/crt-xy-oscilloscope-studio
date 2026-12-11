@@ -6,7 +6,10 @@ import {
   LFO_TARGETS,
   HARMONIC_RATIOS,
   EQ_BAND_PRESETS,
-  resolveEqPreset
+  resolveEqPreset,
+  resolveRatio,
+  evalOsc,
+  evalLfo
 } from './audioEngine.js';
 import {
   BUILTIN_TARGETS,
@@ -205,6 +208,7 @@ const dom = {
   audioFileControls: document.getElementById('audioFileControls'),
   audioMicControls: document.getElementById('audioMicControls'),
   synthControls: document.getElementById('synthControls'),
+  synthWaveCanvas: document.getElementById('synthWaveCanvas'),
   audioFileInput: document.getElementById('audioFileInput'),
   audioPlayPauseBtn: document.getElementById('audioPlayPauseBtn'),
   audioClearFileBtn: document.getElementById('audioClearFileBtn'),
@@ -377,6 +381,7 @@ const graticuleCtx = dom.graticuleCanvas.getContext('2d');
 const miniCtx = dom.miniScopeCanvas.getContext('2d');
 const faceOverlayCtx = dom.faceCamOverlay.getContext('2d');
 const eqSpecCtx = dom.eqSpectrumCanvas ? dom.eqSpectrumCanvas.getContext('2d') : null;
+const synthWaveCtx = dom.synthWaveCanvas ? dom.synthWaveCanvas.getContext('2d') : null;
 
 const outPosX = new Float32Array(MAX_BUFFER_VERTS);
 const outPosY = new Float32Array(MAX_BUFFER_VERTS);
@@ -1747,7 +1752,7 @@ async function switchAudioSource(sourceType, opts = {}) {
   for (const btn of dom.audioSourceButtons) {
     btn.classList.toggle('active', btn.dataset.audioSource === sourceType);
   }
-  dom.synthControls.classList.toggle('hidden', sourceType !== 'synth');
+  dom.synthControls.classList.remove('hidden');
   dom.audioFileControls.classList.toggle('hidden', sourceType !== 'file');
   dom.audioMicControls.classList.toggle('hidden', sourceType !== 'mic');
 
@@ -1763,7 +1768,7 @@ async function switchAudioSource(sourceType, opts = {}) {
     for (const btn of dom.audioSourceButtons) {
       btn.classList.toggle('active', btn.dataset.audioSource === state.audioSource);
     }
-    dom.synthControls.classList.toggle('hidden', state.audioSource !== 'synth');
+    dom.synthControls.classList.remove('hidden');
     dom.audioFileControls.classList.toggle('hidden', state.audioSource !== 'file');
     dom.audioMicControls.classList.toggle('hidden', state.audioSource !== 'mic');
   } else if (sourceType === 'file') {
@@ -2683,6 +2688,164 @@ function drawMiniXyPreview(audioSample) {
     else miniCtx.lineTo(px, py);
   }
   miniCtx.stroke();
+}
+
+function evaluateSynthModWaveValues(timeSec, p = state, kickLevel = 0) {
+  const twopi = Math.PI * 2;
+  const ratio = resolveRatio(p.ratioId);
+  const beatHz = Math.max(0.25, (Number(p.bpm) || 124) / 60);
+  const phaseRad = ((Number(p.phaseDeg) || 0) * Math.PI) / 180;
+  const detuneRatio = 1 + (Number(p.detune) || 0) * 0.04;
+
+  const lfo1 = evalLfo(p.lfo1Shape || 'sine', timeSec, Number(p.lfo1Rate) || 0.8);
+  const lfo2 = evalLfo(p.lfo2Shape || 'triangle', timeSec, Number(p.lfo2Rate) || 2.1);
+
+  const lfo1Mod = (t) => (p.lfo1Target === t ? lfo1 * (Number(p.lfo1Amount) || 0) : 0);
+  const lfo2Mod = (t) => (p.lfo2Target === t ? lfo2 * (Number(p.lfo2Amount) || 0) : 0);
+  const dynPhase = phaseRad + (lfo1Mod('phase') + lfo2Mod('phase')) * Math.PI;
+  const dynFold = Math.max(0, (Number(p.wavefold) || 0) + (lfo1Mod('wavefold') + lfo2Mod('wavefold')) * 1.2);
+  const dynFm = Math.max(0, (Number(p.fmAmount) || 0) + (lfo1Mod('fmAmount') + lfo2Mod('fmAmount')) * 0.8);
+  const dynRing = Math.max(0, (Number(p.ringMod) || 0) + (lfo1Mod('ringMod') + lfo2Mod('ringMod')) * 0.8);
+
+  const px = timeSec * beatHz * ratio.rx * twopi;
+  const py = timeSec * beatHz * ratio.ry * detuneRatio * twopi + dynPhase;
+
+  const wx = evalOsc(p.waveX || 'sine', px);
+  const wy = evalOsc(p.waveY || 'sine', py);
+  const modSig = Math.sin(px * (1 + dynFm * 2.5) + wy * dynFm * 2.0);
+  let folded = wx * (1 - Math.min(0.6, dynRing * 0.5)) + modSig * Math.min(0.6, dynRing * 0.5);
+  if (dynFold > 0.02) folded = Math.sin(folded * (1 + dynFold * 2.4));
+  if ((p.synthCrush || 0) > 0.04) {
+    const q = Math.max(2, Math.round(16 * (1 - p.synthCrush * 0.85)));
+    folded = Math.round(folded * q) / q;
+  }
+
+  return {
+    lfo1: Math.max(-1, Math.min(1, lfo1)),
+    lfo2: Math.max(-1, Math.min(1, lfo2)),
+    wx: Math.max(-1, Math.min(1, wx)),
+    wy: Math.max(-1, Math.min(1, wy)),
+    folded: Math.max(-1, Math.min(1, folded)),
+    beatSaw: (timeSec * beatHz) % 1,
+    sh: Math.max(-1, Math.min(1, evalLfo('s&h', timeSec, beatHz))),
+    kick: Math.max(0, Math.min(1, kickLevel))
+  };
+}
+
+function updateWaveAndAudioSignals(trackingSignals, nowMs, p, kickLevel) {
+  const timeSec = nowMs * 0.001;
+  const wv = evaluateSynthModWaveValues(timeSec, p, kickLevel);
+  const mapped = {
+    modLfo1: 0.5 + 0.5 * wv.lfo1,
+    modLfo2: 0.5 + 0.5 * wv.lfo2,
+    modWaveX: 0.5 + 0.5 * wv.wx,
+    modWaveY: 0.5 + 0.5 * wv.wy,
+    modWaveFold: 0.5 + 0.5 * wv.folded,
+    modBeatPulse: wv.beatSaw,
+    modSampleHold: 0.5 + 0.5 * wv.sh,
+    modAudioKick: wv.kick
+  };
+  for (const [id, val] of Object.entries(mapped)) {
+    const ov = tracker.manualOverride?.[id];
+    if (!ov || nowMs > (ov.holdUntil || 0)) {
+      trackingSignals[id] = val;
+    }
+  }
+}
+
+function drawSynthWaveVisualizer(timeSec, p = state) {
+  if (!synthWaveCtx || !dom.synthWaveCanvas) return;
+  const w = dom.synthWaveCanvas.width;
+  const h = dom.synthWaveCanvas.height;
+  const xyBoxW = 86;
+  const scopeW = w - xyBoxW - 6;
+
+  synthWaveCtx.fillStyle = '#04080c';
+  synthWaveCtx.fillRect(0, 0, w, h);
+
+  // Subtle graticule + center zero axis
+  synthWaveCtx.strokeStyle = 'rgba(32, 242, 139, 0.12)';
+  synthWaveCtx.lineWidth = 1;
+  synthWaveCtx.beginPath();
+  synthWaveCtx.moveTo(0, h * 0.5);
+  synthWaveCtx.lineTo(scopeW, h * 0.5);
+  synthWaveCtx.moveTo(scopeW + 3, 4);
+  synthWaveCtx.lineTo(scopeW + 3, h - 4);
+  for (let gx = 1; gx < 6; gx += 1) {
+    const x = (scopeW / 6) * gx;
+    synthWaveCtx.moveTo(x, 0);
+    synthWaveCtx.lineTo(x, h);
+  }
+  synthWaveCtx.stroke();
+
+  const windowSec = 1.6;
+  const sampleCount = 96;
+  const traces = [
+    { key: 'wx', color: '#20f28b', lw: 1.5 },
+    { key: 'wy', color: '#00d9ff', lw: 1.3 },
+    { key: 'lfo1', color: '#ffd84d', lw: 1.3 },
+    { key: 'lfo2', color: '#ff5ea8', lw: 1.2 }
+  ];
+
+  const sampled = [];
+  for (let i = 0; i <= sampleCount; i += 1) {
+    const u = i / sampleCount;
+    const t = timeSec - (1 - u) * windowSec;
+    sampled.push(evaluateSynthModWaveValues(t, p, 0));
+  }
+
+  for (const tr of traces) {
+    synthWaveCtx.strokeStyle = tr.color;
+    synthWaveCtx.lineWidth = tr.lw;
+    synthWaveCtx.beginPath();
+    for (let i = 0; i <= sampleCount; i += 1) {
+      const px = (i / sampleCount) * scopeW;
+      const py = h * 0.5 - sampled[i][tr.key] * (h * 0.39);
+      if (i === 0) synthWaveCtx.moveTo(px, py);
+      else synthWaveCtx.lineTo(px, py);
+    }
+    synthWaveCtx.stroke();
+  }
+
+  // Right-side live XY synth figure preview
+  const cx = scopeW + 6 + xyBoxW * 0.5;
+  const cy = h * 0.5;
+  const rad = Math.min(xyBoxW, h) * 0.39;
+  const ratio = resolveRatio(p.ratioId);
+  const phaseRad = ((Number(p.phaseDeg) || 0) * Math.PI) / 180;
+  const foldAmt = Number(p.wavefold) || 0;
+  const fmAmt = Number(p.fmAmount) || 0;
+  const ringAmt = Number(p.ringMod) || 0;
+
+  synthWaveCtx.strokeStyle = 'rgba(32, 242, 139, 0.2)';
+  synthWaveCtx.strokeRect(scopeW + 7, 3, xyBoxW - 9, h - 6);
+
+  synthWaveCtx.strokeStyle = '#20f28b';
+  synthWaveCtx.lineWidth = 1.4;
+  synthWaveCtx.beginPath();
+  const xyPts = 128;
+  for (let i = 0; i <= xyPts; i += 1) {
+    const a = (i / xyPts) * Math.PI * 2;
+    let vx = evalOsc(p.waveX || 'sine', a * ratio.rx + timeSec * 1.4);
+    let vy = evalOsc(p.waveY || 'sine', a * ratio.ry + phaseRad + timeSec * 1.4);
+    if (fmAmt > 0.02) {
+      vx = evalOsc(p.waveX || 'sine', a * ratio.rx + Math.sin(a * ratio.ry * 2.0) * fmAmt * 2.5 + timeSec * 1.4);
+    }
+    if (ringAmt > 0.02) {
+      const car = Math.sin(a * 3.0);
+      vx = vx * (1 - ringAmt * 0.5) + vx * car * ringAmt * 0.8;
+      vy = vy * (1 - ringAmt * 0.5) + vy * car * ringAmt * 0.8;
+    }
+    if (foldAmt > 0.02) {
+      vx = Math.sin(vx * (1 + foldAmt * 2.2));
+      vy = Math.sin(vy * (1 + foldAmt * 2.2));
+    }
+    const sx = cx + vx * rad;
+    const sy = cy - vy * rad;
+    if (i === 0) synthWaveCtx.moveTo(sx, sy);
+    else synthWaveCtx.lineTo(sx, sy);
+  }
+  synthWaveCtx.stroke();
 }
 
 function drawEqSpectrumVisualizer(audioSample, params = state) {
@@ -4398,18 +4561,24 @@ function initUI() {
 function computeZeroTickPct(el) {
   const min = Number(el.min === '' ? 0 : el.min);
   const max = Number(el.max === '' ? 100 : el.max);
-  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return '50%';
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return null;
   if (min < 0 && max > 0) {
     return `${(((0 - min) / (max - min)) * 100).toFixed(2)}%`;
   }
-  return '50%';
+  if (el.closest?.('.channel-row')?.classList?.contains('bipolar')) {
+    return '50.00%';
+  }
+  return null;
 }
 
 function applyZeroTicks(doc) {
   if (!doc) return;
   const ranges = doc.querySelectorAll('input[type="range"]');
   for (const el of ranges) {
-    el.style.setProperty('--zero-pct', computeZeroTickPct(el));
+    const pct = computeZeroTickPct(el);
+    el.classList.toggle('has-zero-tick', pct !== null);
+    if (pct !== null) el.style.setProperty('--zero-pct', pct);
+    else el.style.removeProperty('--zero-pct');
   }
 }
 
@@ -4521,6 +4690,7 @@ if (window.crtDesktop?.getInfo) {
 let lastFaceDomSync = 0;
 let lastHudDomSync = 0;
 let lastVertexUi = -1;
+let prevKickLevel = 0;
 let beamPhase = 0;
 let glbAnimPhaseSec = 0;
 let prevGridModHash = '';
@@ -4546,6 +4716,7 @@ function frame(nowMs) {
   prevFrameNow = nowMs;
   const timeSec = nowMs * 0.001;
   const trackingSignals = tracker.update(nowMs);
+  updateWaveAndAudioSignals(trackingSignals, nowMs, state, prevKickLevel);
   if (tracker.cameraRunning || (detachedCamWin && !detachedCamWin.closed)) {
     drawFaceCamPreviewOverlay();
   }
@@ -4676,12 +4847,17 @@ function frame(nowMs) {
   // Throttle secondary DOM/2D-canvas HUD updates to ~20Hz so GPU compositor stays layout-free
   if (nowMs - lastHudDomSync >= 50) {
     lastHudDomSync = nowMs;
+    const soundPaneActive = document.querySelector('.tab-pane[data-pane="sound"]')?.classList.contains('active');
+    if (synthWaveCtx && soundPaneActive) {
+      drawSynthWaveVisualizer(timeSec, runtimeState);
+    }
     if (latestAudio) {
+      prevKickLevel = Math.max(0, Math.min(1, latestAudio.transient || latestAudio.bass * 0.85 || 0));
       dom.bassMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.bass)).toFixed(3)})`;
       dom.midMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.mid)).toFixed(3)})`;
       dom.highMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.high)).toFixed(3)})`;
       drawMiniXyPreview(latestAudio);
-      if (eqSpecCtx && document.querySelector('.tab-pane[data-pane="sound"]')?.classList.contains('active')) {
+      if (eqSpecCtx && soundPaneActive) {
         drawEqSpectrumVisualizer(latestAudio, runtimeState);
       }
     }

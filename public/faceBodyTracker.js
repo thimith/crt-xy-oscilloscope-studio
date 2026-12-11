@@ -5,7 +5,8 @@
  */
 
 export const TRACKING_CATEGORIES = [
-  { id: 'all', label: 'All (76)' },
+  { id: 'all', label: 'All (84)' },
+  { id: 'wave', label: 'Waves & LFOs (8)' },
   { id: 'axes', label: 'Opposite Axes (10)' },
   { id: 'head', label: 'Head Pose' },
   { id: 'body', label: 'Body & Hands' },
@@ -15,6 +16,16 @@ export const TRACKING_CATEGORIES = [
 ];
 
 export const FACE_BODY_CHANNELS = [
+  // SYNTH WAVES, LFOs & AUDIO MODULATORS (8)
+  { id: 'modLfo1', label: 'LFO 1 Wave', category: 'wave', bipolar: true, description: 'Live oscillator from Sound -> LFO 1 (Shape & Rate)' },
+  { id: 'modLfo2', label: 'LFO 2 Wave', category: 'wave', bipolar: true, description: 'Live oscillator from Sound -> LFO 2 (Shape & Rate)' },
+  { id: 'modWaveX', label: 'Synth Wave X (BPM)', category: 'wave', bipolar: true, description: 'Wave X shape driven at BPM x Harmonic Ratio X' },
+  { id: 'modWaveY', label: 'Synth Wave Y (BPM)', category: 'wave', bipolar: true, description: 'Wave Y shape driven at BPM x Harmonic Ratio Y' },
+  { id: 'modWaveFold', label: 'Wavefold / FM Morph', category: 'wave', bipolar: true, description: 'Non-linear wavefold + FM contour from Synth knobs' },
+  { id: 'modBeatPulse', label: 'BPM Beat Sawtooth', category: 'wave', description: 'Unipolar 0→1 tempo ramp locked to BPM' },
+  { id: 'modSampleHold', label: 'Stepped Random (S&H)', category: 'wave', bipolar: true, description: 'Random stepped control voltage clocked to BPM' },
+  { id: 'modAudioKick', label: 'Audio Kick / Bass', category: 'wave', description: 'Unipolar live kick/sub-bass level from Audio/EQ' },
+
   // BIPOLAR OPPOSITE-PAIR AXES (10: center 0.50 = 0, pushes both minus & plus)
   { id: 'headYawAxis', label: 'Head Turn L↔R', category: 'axes', bipolar: true, description: 'Full left (-1) to right (+1) head yaw axis' },
   { id: 'headPitchAxis', label: 'Head Tilt Dn↔Up', category: 'axes', bipolar: true, description: 'Full chin down (-1) to chin up (+1) head pitch axis' },

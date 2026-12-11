@@ -58,7 +58,7 @@ export function resolveRatio(ratioId) {
   return HARMONIC_RATIOS.find((item) => item.id === ratioId) || HARMONIC_RATIOS[1];
 }
 
-function evalOsc(shape, phaseRad) {
+export function evalOsc(shape, phaseRad) {
   const twopi = Math.PI * 2;
   const p = ((phaseRad % twopi) + twopi) % twopi;
   const norm = p / twopi;
