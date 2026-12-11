@@ -1034,10 +1034,10 @@ body.detached-popup-body .channel-row input[type='range']::-webkit-slider-thumb,
 .param-mod-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
-  align-items: center;
-  gap: 6px;
-  margin-top: 5px;
-  padding-top: 5px;
+  align-items: end;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px dashed rgba(0, 217, 255, 0.26);
   font-size: 9.5px;
   color: #a9c6d6;
@@ -1046,18 +1046,23 @@ body.detached-popup-body .channel-row input[type='range']::-webkit-slider-thumb,
 .param-mod-dial {
   display: grid;
   grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 2px 4px;
+  gap: 4px 4px;
   min-width: 0;
 }
 
 .param-mod-dial span {
+  grid-column: 1;
+  grid-row: 1;
   white-space: nowrap;
   font-size: 9px;
   color: var(--text-muted);
 }
 
 .param-mod-dial output {
+  grid-column: 2;
+  grid-row: 1;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 9px;
   color: #7eeeff;
@@ -1066,11 +1071,26 @@ body.detached-popup-body .channel-row input[type='range']::-webkit-slider-thumb,
 }
 
 .param-mod-dial input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
   grid-column: 1 / -1;
+  grid-row: 2;
   width: 100%;
   min-width: 0;
   height: 4px !important;
-  margin: 0;
+  border-radius: 3px;
+  background: #222a34;
+  margin: 3px 0;
+}
+
+.param-mod-dial input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00e5ff;
+  cursor: pointer;
 }
 
 .channel-head {
