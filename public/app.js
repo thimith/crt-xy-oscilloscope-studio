@@ -2040,6 +2040,10 @@ function populateContextTargetOptions() {
     }
   }
   updateContextJumpButton();
+  if (!dom.sliderContextMenu.classList.contains('hidden')) {
+    const r = dom.sliderContextMenu.getBoundingClientRect();
+    clampPopupPosition(dom.sliderContextMenu, r.left, r.top, dom.sliderContextMenu.ownerDocument.defaultView || window);
+  }
 }
 
 let detachedCamWin = null;
@@ -2049,6 +2053,21 @@ let detachedCamOverlayCtx = null;
 let detachedSlidersWin = null;
 let floatingCamFallback = null;
 let floatingSlidersFallback = null;
+
+function clampPopupPosition(el, desiredX, desiredY, hostWin = window) {
+  if (!el || !hostWin) return;
+  const rect = el.getBoundingClientRect();
+  const w = Math.max(180, rect.width || el.offsetWidth || 288);
+  const h = Math.max(120, rect.height || el.offsetHeight || 480);
+  const maxL = Math.max(8, hostWin.innerWidth - w - 8);
+  const maxT = Math.max(8, hostWin.innerHeight - h - 8);
+  const left = Math.max(8, Math.min(maxL, desiredX));
+  const top = Math.max(8, Math.min(maxT, desiredY));
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+  el.style.right = 'auto';
+  el.style.bottom = 'auto';
+}
 
 function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y = 120, targetDoc = document }) {
   contextTarget = { mode, paramKey, channelId };
@@ -2093,13 +2112,13 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
   }
   const hostWin = hostDoc.defaultView || window;
   dom.sliderContextMenu.classList.remove('hidden');
-  const menuW = 288;
-  const menuH = 340;
-  const left = Math.max(8, Math.min(hostWin.innerWidth - menuW - 8, x));
-  const top = Math.max(8, Math.min(hostWin.innerHeight - menuH - 8, y));
-  dom.sliderContextMenu.style.left = `${left}px`;
-  dom.sliderContextMenu.style.top = `${top}px`;
-  dom.ctxSearchInput.focus();
+  clampPopupPosition(dom.sliderContextMenu, x, y, hostWin);
+  dom.ctxSearchInput.focus({ preventScroll: true });
+  hostWin.requestAnimationFrame(() => {
+    if (!dom.sliderContextMenu.classList.contains('hidden')) {
+      clampPopupPosition(dom.sliderContextMenu, x, y, hostWin);
+    }
+  });
 }
 
 function closeSliderContextMenu() {
@@ -2778,6 +2797,24 @@ function initUI() {
       const open = dom.bgVideoPopover.classList.contains('hidden');
       dom.bgVideoPopover.classList.toggle('hidden', !open);
       dom.bgVideoSettingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        dom.bgVideoPopover.style.left = '0px';
+        dom.bgVideoPopover.style.right = 'auto';
+        const r = dom.bgVideoPopover.getBoundingClientRect();
+        let shiftX = 0;
+        if (r.right > window.innerWidth - 8) shiftX = window.innerWidth - 8 - r.right;
+        if (r.left + shiftX < 8) shiftX = 8 - r.left;
+        if (shiftX !== 0) dom.bgVideoPopover.style.left = `${Math.round(shiftX)}px`;
+        if (r.bottom > window.innerHeight - 8) {
+          const btnRect = dom.bgVideoSettingsBtn.getBoundingClientRect();
+          const upTop = -(r.height + 6);
+          if (btnRect.top + upTop >= 8) {
+            dom.bgVideoPopover.style.top = `${Math.round(upTop)}px`;
+          }
+        } else {
+          dom.bgVideoPopover.style.top = '';
+        }
+      }
     });
     window.addEventListener('pointerdown', (e) => {
       if (
@@ -3279,8 +3316,11 @@ function initUI() {
     });
     handleEl.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      panelEl.style.left = `${Math.max(8, Math.min(window.innerWidth - 160, e.clientX - ox))}px`;
-      panelEl.style.top = `${Math.max(8, Math.min(window.innerHeight - 90, e.clientY - oy))}px`;
+      const rect = panelEl.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - Math.min(rect.width || 240, window.innerWidth - 16) - 8);
+      const maxY = Math.max(8, window.innerHeight - Math.min(rect.height || 180, window.innerHeight - 16) - 8);
+      panelEl.style.left = `${Math.max(8, Math.min(maxX, e.clientX - ox))}px`;
+      panelEl.style.top = `${Math.max(8, Math.min(maxY, e.clientY - oy))}px`;
       panelEl.style.right = 'auto';
     });
     const stop = () => { dragging = false; };
@@ -3706,7 +3746,22 @@ function initUI() {
     const ro = new ResizeObserver(() => syncCanvasSizes());
     ro.observe(screenWrap);
   }
-  window.addEventListener('resize', syncCanvasSizes);
+  window.addEventListener('resize', () => {
+    syncCanvasSizes();
+    if (!dom.sliderContextMenu.classList.contains('hidden')) {
+      const r = dom.sliderContextMenu.getBoundingClientRect();
+      const w = dom.sliderContextMenu.ownerDocument.defaultView || window;
+      clampPopupPosition(dom.sliderContextMenu, r.left, r.top, w);
+    }
+    if (floatingCamFallback) {
+      const r = floatingCamFallback.getBoundingClientRect();
+      clampPopupPosition(floatingCamFallback, r.left, r.top, window);
+    }
+    if (floatingSlidersFallback) {
+      const r = floatingSlidersFallback.getBoundingClientRect();
+      clampPopupPosition(floatingSlidersFallback, r.left, r.top, window);
+    }
+  });
   syncCanvasSizes();
   attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
