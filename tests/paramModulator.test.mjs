@@ -39,3 +39,15 @@ test('ParamModulator assigns links, evaluates runtime parameters without mutatin
   reloaded.clearLink('magnetCurl');
   assert.equal(reloaded.getLink('magnetCurl'), null);
 });
+
+test('ParamModulator evaluates bipolar opposite-axis channels symmetrically around base value', () => {
+  const mod = new ParamModulator(createMockStorage());
+  mod.assignLink('tiltY', 'headYawAxis', { amount: 1.0, invert: false });
+
+  const baseState = { tiltY: 0 };
+  const bounds = { tiltY: { min: -180, max: 180, integer: true } };
+
+  assert.equal(mod.evaluateState(baseState, { headYawAxis: 0.5 }, bounds).tiltY, 0);
+  assert.equal(mod.evaluateState(baseState, { headYawAxis: 1.0 }, bounds).tiltY, 180);
+  assert.equal(mod.evaluateState(baseState, { headYawAxis: 0.0 }, bounds).tiltY, -180);
+});

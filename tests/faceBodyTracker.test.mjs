@@ -49,6 +49,9 @@ test('extractTrackingSignals maps blendshapes, 4x4 facial matrix head angles, an
   assert.ok(Math.abs(signals.eyeBlinkLeft - 0.91) < 0.01);
   assert.ok(Math.abs(signals.browInnerUp - 0.44) < 0.01);
   assert.ok(signals.headYawRight > 0.5 && signals.headYawLeft === 0);
+  assert.ok(signals.headYawAxis > 0.75, 'Bipolar headYawAxis should swing above 0.5 on right turn');
+  assert.ok(Math.abs(signals.headPitchAxis - 0.5) < 0.01, 'Neutral pitch axis stays centered at 0.5');
   assert.ok(signals.leftHandRaise > 0.8);
+  assert.ok(signals.handsBalanceAxis < 0.2, 'Left hand raised drives Hands L↔R axis below 0.5');
   assert.ok(signals.armsSpread > 0.4);
 });

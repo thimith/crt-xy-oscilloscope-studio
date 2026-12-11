@@ -5,7 +5,8 @@
  */
 
 export const TRACKING_CATEGORIES = [
-  { id: 'all', label: 'All (66)' },
+  { id: 'all', label: 'All (76)' },
+  { id: 'axes', label: 'Opposite Axes (10)' },
   { id: 'head', label: 'Head Pose' },
   { id: 'body', label: 'Body & Hands' },
   { id: 'eyes', label: 'Eyes & Brows' },
@@ -14,6 +15,18 @@ export const TRACKING_CATEGORIES = [
 ];
 
 export const FACE_BODY_CHANNELS = [
+  // BIPOLAR OPPOSITE-PAIR AXES (10: center 0.50 = 0, pushes both minus & plus)
+  { id: 'headYawAxis', label: 'Head Turn L↔R', category: 'axes', bipolar: true, description: 'Full left (-1) to right (+1) head yaw axis' },
+  { id: 'headPitchAxis', label: 'Head Tilt Dn↔Up', category: 'axes', bipolar: true, description: 'Full chin down (-1) to chin up (+1) head pitch axis' },
+  { id: 'headRollAxis', label: 'Head Roll L↔R', category: 'axes', bipolar: true, description: 'Full roll left (-1) to roll right (+1) axis' },
+  { id: 'eyeGazeXAxis', label: 'Eye Gaze L↔R', category: 'axes', bipolar: true, description: 'Horizontal pupil look left (-1) to right (+1)' },
+  { id: 'eyeGazeYAxis', label: 'Eye Gaze Dn↔Up', category: 'axes', bipolar: true, description: 'Vertical pupil look down (-1) to up (+1)' },
+  { id: 'jawXAxis', label: 'Jaw Slide L↔R', category: 'axes', bipolar: true, description: 'Jaw left (-1) to jaw right (+1)' },
+  { id: 'mouthXAxis', label: 'Mouth Slide L↔R', category: 'axes', bipolar: true, description: 'Mouth shift left (-1) to right (+1)' },
+  { id: 'mouthMoodAxis', label: 'Frown ↔ Smile', category: 'axes', bipolar: true, description: 'Mouth frown (-1) to smile (+1)' },
+  { id: 'browSymAxis', label: 'Brows Dn↔Up', category: 'axes', bipolar: true, description: 'Furrow down (-1) to raise brows up (+1)' },
+  { id: 'handsBalanceAxis', label: 'Hands L ↔ R', category: 'axes', bipolar: true, description: 'Left hand up (-1) vs right hand up (+1)' },
+
   // HEAD POSE & POSITION (8)
   { id: 'headYawLeft', label: 'Head Turn Left', category: 'head', description: 'Turn head left (yaw -)' },
   { id: 'headYawRight', label: 'Head Turn Right', category: 'head', description: 'Turn head right (yaw +)' },
@@ -99,6 +112,19 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+function applyBipolarAxes(out) {
+  out.headYawAxis = clamp01(0.5 + (out.headYawRight - out.headYawLeft) * 0.5);
+  out.headPitchAxis = clamp01(0.5 + (out.headPitchUp - out.headPitchDown) * 0.5);
+  out.headRollAxis = clamp01(0.5 + (out.headRollRight - out.headRollLeft) * 0.5);
+  out.eyeGazeXAxis = clamp01(0.5 + ((out.eyeLookOutRight + out.eyeLookInLeft) - (out.eyeLookOutLeft + out.eyeLookInRight)) * 0.25);
+  out.eyeGazeYAxis = clamp01(0.5 + ((out.eyeLookUpLeft + out.eyeLookUpRight) - (out.eyeLookDownLeft + out.eyeLookDownRight)) * 0.25);
+  out.jawXAxis = clamp01(0.5 + (out.jawRight - out.jawLeft) * 0.5);
+  out.mouthXAxis = clamp01(0.5 + (out.mouthRight - out.mouthLeft) * 0.5);
+  out.mouthMoodAxis = clamp01(0.5 + ((out.mouthSmileLeft + out.mouthSmileRight) - (out.mouthFrownLeft + out.mouthFrownRight)) * 0.25);
+  out.browSymAxis = clamp01(0.5 + (out.browInnerUp - (out.browDownLeft + out.browDownRight) * 0.5) * 0.5);
+  out.handsBalanceAxis = clamp01(0.5 + (out.rightHandRaise - out.leftHandRaise) * 0.5);
+}
+
 /**
  * Extracts normalized [0..1] values for all 66 channels from MediaPipe results.
  * Supports smooth fallback when only face OR only pose is visible.
@@ -113,7 +139,7 @@ export function extractTrackingSignals({
 } = {}) {
   const out = {};
   for (const ch of FACE_BODY_CHANNELS) {
-    out[ch.id] = 0;
+    out[ch.id] = ch.bipolar ? 0.5 : 0;
   }
 
   // 1. Copy all MediaPipe ARKit face blendshape scores
@@ -233,6 +259,7 @@ export function extractTrackingSignals({
       bodyVel = clamp01((prevSignals.bodyEnergy || 0) * 0.6 + (dBody + dWrists * 0.5) * 10.0);
     }
     out.bodyEnergy = bodyVel;
+    applyBipolarAxes(out);
 
     return {
       signals: out,
@@ -248,6 +275,8 @@ export function extractTrackingSignals({
       }
     };
   }
+
+  applyBipolarAxes(out);
 
   return {
     signals: out,
@@ -276,7 +305,7 @@ export class FaceBodyTracker {
     this.signals = {};
     this.manualValues = {};
     for (const ch of FACE_BODY_CHANNELS) {
-      this.signals[ch.id] = 0;
+      this.signals[ch.id] = ch.bipolar ? 0.5 : 0;
     }
     this.prevAnchor = null;
     this.latestFaceLandmarks = null;
@@ -437,10 +466,12 @@ export class FaceBodyTracker {
   }
 
   setManualSignal(channelId, value) {
-    const v = clamp01(Number(value) || 0);
-    if (v <= 0.001) {
+    const ch = resolveTrackingChannel(channelId);
+    const neutral = ch?.bipolar ? 0.5 : 0;
+    const v = clamp01(Number(value));
+    if (Math.abs(v - neutral) <= 0.002) {
       delete this.manualValues[channelId];
-      if (!this.cameraRunning) this.signals[channelId] = 0;
+      if (!this.cameraRunning) this.signals[channelId] = neutral;
     } else {
       this.manualValues[channelId] = v;
       this.signals[channelId] = v;
@@ -487,7 +518,8 @@ export class FaceBodyTracker {
     // Apply any manual test overrides without per-frame array allocations
     for (const id in this.manualValues) {
       const val = this.manualValues[id];
-      this.signals[id] = Math.max(this.signals[id] || 0, val);
+      const ch = resolveTrackingChannel(id);
+      this.signals[id] = ch?.bipolar ? val : Math.max(this.signals[id] || 0, val);
     }
 
     return this.signals;

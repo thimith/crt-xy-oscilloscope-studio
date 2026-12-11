@@ -60,7 +60,7 @@ function attachWindowOpenPolicy(win) {
           height: extDisplay.bounds.height
         }
       : isSliders
-        ? { width: 560, height: 780 }
+        ? { width: 780, height: 500 }
         : isCam
           ? { width: 520, height: 430 }
           : { width: 1080, height: 720 };

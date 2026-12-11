@@ -5,6 +5,8 @@
  * and persists mappings cleanly in localStorage & presets.
  */
 
+import { resolveTrackingChannel } from './faceBodyTracker.js';
+
 export const MOD_STORAGE_KEY = 'oscilloscope_art_mod_links_v1';
 
 export class ParamModulator {
@@ -94,10 +96,18 @@ export class ParamModulator {
       if (!cfg || !cfg.channelId || !(paramKey in baseState)) continue;
       const bounds = sliderBounds[paramKey];
       if (!bounds) continue;
-      const rawSig = Math.max(0, Math.min(1, Number(signals[cfg.channelId]) || 0));
-      const sig = cfg.invert ? 1 - rawSig : rawSig;
+      const ch = resolveTrackingChannel(cfg.channelId);
+      const rawSig = Math.max(0, Math.min(1, Number(signals[cfg.channelId] ?? (ch?.bipolar ? 0.5 : 0))));
       const span = bounds.max - bounds.min;
-      let val = Number(baseState[paramKey]) + sig * cfg.amount * span;
+      let val;
+      if (ch?.bipolar) {
+        const signed = (rawSig - 0.5) * 2.0; // -1..+1 centered at 0
+        const directed = cfg.invert ? -signed : signed;
+        val = Number(baseState[paramKey]) + directed * cfg.amount * span * 0.5;
+      } else {
+        const sig = cfg.invert ? 1 - rawSig : rawSig;
+        val = Number(baseState[paramKey]) + sig * cfg.amount * span;
+      }
       val = Math.max(bounds.min, Math.min(bounds.max, val));
       if (bounds.integer) val = Math.round(val);
       out[paramKey] = val;

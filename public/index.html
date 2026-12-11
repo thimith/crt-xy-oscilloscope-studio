@@ -41,10 +41,11 @@
           <span id="vertexReadout" class="stat-pill">0 PTS</span>
           <span id="fpsReadout" class="stat-pill">-- FPS</span>
           <button id="pauseScopeBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Pause CRT rendering to save GPU">Pause</button>
+          <button id="toggleRackBtn" class="btn btn-secondary btn-xs" type="button" title="Collapse or expand right control rack">Hide Rack</button>
         </div>
       </header>
 
-      <main class="workspace">
+      <main class="workspace" id="mainWorkspace">
         <!-- LEFT: CRT BEZEL & PHOSPHOR VIEWPORT -->
         <section class="crt-stage-col">
           <div id="crtBezel" class="crt-bezel" tabindex="-1">
@@ -73,6 +74,8 @@
             </div>
           </div>
         </section>
+
+        <div id="rackResizer" class="rack-resizer" title="Drag left/right to resize Control Panel"></div>
 
         <!-- RIGHT: EURORACK HARDWARE CONTROL RACK -->
         <aside class="rack-panel" aria-label="Oscilloscope Controls">
@@ -581,18 +584,23 @@
                 <div id="faceCamBlock" class="card">
                   <div class="slider-head">
                     <h2>Face, Head &amp; Body Camera Tracker</h2>
-                    <button id="detachCamBtn" class="btn btn-accent btn-xs" type="button" title="Pop camera alone into a movable/resizable external window">Pop Out Cam Alone</button>
+                    <div class="row-actions">
+                      <button id="collapseCamBtn" class="btn btn-secondary btn-xs" type="button" title="Collapse/expand camera preview">−</button>
+                      <button id="detachCamBtn" class="btn btn-accent btn-xs" type="button" title="Pop camera alone into a movable/resizable external window">Pop Out Cam Alone</button>
+                    </div>
                   </div>
-                  <div class="row-actions">
-                    <button id="faceCamToggleBtn" class="btn btn-accent" type="button">Start Camera Tracking</button>
-                    <select id="faceCamSelect" aria-label="Webcam Select"></select>
+                  <div id="faceCamBody">
+                    <div class="row-actions">
+                      <button id="faceCamToggleBtn" class="btn btn-accent" type="button">Start Camera Tracking</button>
+                      <select id="faceCamSelect" aria-label="Webcam Select"></select>
+                    </div>
+                    <div class="cam-preview-wrap">
+                      <video id="faceCamVideo" playsinline muted></video>
+                      <canvas id="faceCamOverlay" width="320" height="180"></canvas>
+                      <span id="faceCamStatus" class="cam-badge">CAM OFF · DRAG ANY SLIDER TO PREVIEW</span>
+                    </div>
+                    <p class="mono-hint">Right-click any Face/Body slider below OR right-click any control slider in Sound/Image/Render/Distort/Color to link parameters.</p>
                   </div>
-                  <div class="cam-preview-wrap">
-                    <video id="faceCamVideo" playsinline muted></video>
-                    <canvas id="faceCamOverlay" width="320" height="180"></canvas>
-                    <span id="faceCamStatus" class="cam-badge">CAM OFF · DRAG ANY SLIDER TO PREVIEW</span>
-                  </div>
-                  <p class="mono-hint">Right-click any Face/Body slider below OR right-click any control slider in Sound/Image/Render/Distort/Color to link parameters.</p>
                 </div>
               </div>
 
@@ -607,7 +615,7 @@
               <div id="faceTabChannelsHost">
                 <div id="faceChannelCard" class="card">
                   <div class="slider-head">
-                    <h2>All Live Movements (66 Channels)</h2>
+                    <h2>All Movements (76 · 10 Dual Axes)</h2>
                     <div class="row-actions">
                       <button id="detachSlidersBtn" class="btn btn-accent btn-xs" type="button" title="Pop sliders alone into a movable/resizable external window">Pop Out Sliders</button>
                       <button id="expandFaceChannelsBtn" class="btn btn-secondary btn-xs" type="button" title="Open combined modal with camera + all 66 live sliders">Both</button>

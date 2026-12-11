@@ -192,6 +192,10 @@ const dom = {
   cpuReadout: document.getElementById('cpuReadout'),
   gpuReadout: document.getElementById('gpuReadout'),
   pauseScopeBtn: document.getElementById('pauseScopeBtn'),
+  toggleRackBtn: document.getElementById('toggleRackBtn'),
+  mainWorkspace: document.getElementById('mainWorkspace'),
+  rackResizer: document.getElementById('rackResizer'),
+  collapseCamBtn: document.getElementById('collapseCamBtn'),
   eqPresetButtons: document.getElementById('eqPresetButtons'),
   eqHearFilteredToggle: document.getElementById('eqHearFilteredToggle'),
 
@@ -923,13 +927,22 @@ function populateChannelFilterBar() {
   }
 }
 
+function formatTrackingSignalValue(ch, val) {
+  if (ch?.bipolar) {
+    const signed = (val - 0.5) * 2.0;
+    return `${signed >= 0 ? '+' : ''}${signed.toFixed(2)}`;
+  }
+  return val.toFixed(2);
+}
+
 function buildFaceChannelList() {
   dom.faceChannelList.innerHTML = '';
   channelDomMap.clear();
   for (const ch of FACE_BODY_CHANNELS) {
+    const neutral = ch.bipolar ? 0.5 : 0;
     const row = document.createElement('div');
-    row.className = 'channel-row';
-    row.title = `${ch.description} — Right-click to assign to an Oscilloscope slider`;
+    row.className = `channel-row${ch.bipolar ? ' bipolar' : ''}`;
+    row.title = `${ch.description} — Double-click to reset · Right-click to assign`;
 
     const head = document.createElement('div');
     head.className = 'channel-head';
@@ -949,7 +962,7 @@ function buildFaceChannelList() {
 
     const valOut = document.createElement('span');
     valOut.className = 'channel-val';
-    valOut.textContent = '0.00';
+    valOut.textContent = formatTrackingSignalValue(ch, neutral);
 
     head.appendChild(leftTitle);
     head.appendChild(valOut);
@@ -959,19 +972,19 @@ function buildFaceChannelList() {
     slider.min = '0';
     slider.max = '1';
     slider.step = '0.01';
-    slider.value = '0';
+    slider.value = String(neutral);
     slider.ariaLabel = ch.label;
 
     slider.addEventListener('input', () => {
       const val = Number(slider.value);
-      valOut.textContent = val.toFixed(2);
+      valOut.textContent = formatTrackingSignalValue(ch, val);
       tracker.setManualSignal(ch.id, val);
     });
     slider.addEventListener('dblclick', () => {
-      slider.value = '0';
-      valOut.textContent = '0.00';
-      tracker.setManualSignal(ch.id, 0);
-      showBanner(`Reset ${ch.label} → 0.00`);
+      slider.value = String(neutral);
+      valOut.textContent = formatTrackingSignalValue(ch, neutral);
+      tracker.setManualSignal(ch.id, neutral);
+      showBanner(`Reset ${ch.label} → ${formatTrackingSignalValue(ch, neutral)}`);
     });
 
     row.addEventListener('contextmenu', (e) => {
@@ -1504,6 +1517,42 @@ function initUI() {
     rebuildTargetGeometry();
   });
 
+  // Resizable & collapsible Right Control Rack + Camera Tracker Card
+  if (dom.toggleRackBtn && dom.mainWorkspace) {
+    dom.toggleRackBtn.addEventListener('click', () => {
+      const collapsed = dom.mainWorkspace.classList.toggle('rack-collapsed');
+      dom.toggleRackBtn.textContent = collapsed ? 'Show Rack' : 'Hide Rack';
+      dom.toggleRackBtn.classList.toggle('btn-accent', collapsed);
+    });
+  }
+  if (dom.collapseCamBtn && dom.faceCamBlock) {
+    dom.collapseCamBtn.addEventListener('click', () => {
+      const collapsed = dom.faceCamBlock.classList.toggle('collapsed');
+      dom.collapseCamBtn.textContent = collapsed ? '+' : '−';
+    });
+  }
+  if (dom.rackResizer && dom.mainWorkspace) {
+    let resizingRack = false;
+    dom.rackResizer.addEventListener('pointerdown', (e) => {
+      resizingRack = true;
+      dom.rackResizer.classList.add('dragging');
+      dom.rackResizer.setPointerCapture?.(e.pointerId);
+    });
+    dom.rackResizer.addEventListener('pointermove', (e) => {
+      if (!resizingRack) return;
+      const rect = dom.mainWorkspace.getBoundingClientRect();
+      const nextW = Math.max(260, Math.min(760, Math.round(rect.right - e.clientX)));
+      dom.mainWorkspace.style.setProperty('--rack-w', `${nextW}px`);
+    });
+    const endRackResize = () => {
+      if (!resizingRack) return;
+      resizingRack = false;
+      dom.rackResizer.classList.remove('dragging');
+    };
+    dom.rackResizer.addEventListener('pointerup', endRackResize);
+    dom.rackResizer.addEventListener('pointercancel', endRackResize);
+  }
+
   // Render & color controls
   const gpuNodeName = renderer.getGpuInfo();
   const hwThreads = navigator.hardwareConcurrency || '?';
@@ -1972,12 +2021,16 @@ function initUI() {
       floatingCamFallback.style.width = '440px';
       floatingCamFallback.style.height = '340px';
       floatingCamFallback.innerHTML =
-        '<div class="floating-detached-head"><span>CAMERA FEED (DRAG / RESIZE)</span><button type="button" class="btn btn-secondary btn-xs">Dock</button></div>';
+        '<div class="floating-detached-head"><span>CAMERA FEED (DRAG / RESIZE)</span><div class="btn-row"><button type="button" data-act="collapse" class="btn btn-secondary btn-xs">−</button><button type="button" data-act="dock" class="btn btn-secondary btn-xs">Dock</button></div></div>';
       const body = document.createElement('div');
       body.className = 'floating-detached-body';
       body.appendChild(dom.faceCamBlock);
       floatingCamFallback.appendChild(body);
-      floatingCamFallback.querySelector('button').addEventListener('click', dockFloatingCamFallback);
+      floatingCamFallback.querySelector('[data-act="dock"]').addEventListener('click', dockFloatingCamFallback);
+      floatingCamFallback.querySelector('[data-act="collapse"]').addEventListener('click', (ev) => {
+        const c = floatingCamFallback.classList.toggle('collapsed');
+        ev.currentTarget.textContent = c ? '+' : '−';
+      });
       makeFloatingDraggable(floatingCamFallback, floatingCamFallback.querySelector('.floating-detached-head'));
       document.body.appendChild(floatingCamFallback);
       if (dom.detachCamBtn) dom.detachCamBtn.textContent = 'Dock Cam';
@@ -2029,19 +2082,23 @@ function initUI() {
       dockFloatingSlidersFallback();
       return;
     }
-    const pop = window.open('', 'crt_xy_sliders_alone', 'popup=yes,resizable=yes,width=560,height=780,left=610,top=60');
+    const pop = window.open('', 'crt_xy_sliders_alone', 'popup=yes,resizable=yes,width=780,height=500,left=520,top=80');
     if (!pop || pop.closed) {
       floatingSlidersFallback = document.createElement('div');
       floatingSlidersFallback.className = 'floating-detached-panel';
-      floatingSlidersFallback.style.width = '540px';
-      floatingSlidersFallback.style.height = '600px';
+      floatingSlidersFallback.style.width = '760px';
+      floatingSlidersFallback.style.height = '470px';
       floatingSlidersFallback.innerHTML =
-        '<div class="floating-detached-head"><span>66 FACE &amp; BODY SLIDERS (DRAG / RESIZE)</span><button type="button" class="btn btn-secondary btn-xs">Dock</button></div>';
+        '<div class="floating-detached-head"><span>76 FACE &amp; BODY SLIDERS (DRAG / RESIZE)</span><div class="btn-row"><button type="button" data-act="collapse" class="btn btn-secondary btn-xs">−</button><button type="button" data-act="dock" class="btn btn-secondary btn-xs">Dock</button></div></div>';
       const body = document.createElement('div');
       body.className = 'floating-detached-body';
       body.appendChild(dom.faceChannelCard);
       floatingSlidersFallback.appendChild(body);
-      floatingSlidersFallback.querySelector('button').addEventListener('click', dockFloatingSlidersFallback);
+      floatingSlidersFallback.querySelector('[data-act="dock"]').addEventListener('click', dockFloatingSlidersFallback);
+      floatingSlidersFallback.querySelector('[data-act="collapse"]').addEventListener('click', (ev) => {
+        const c = floatingSlidersFallback.classList.toggle('collapsed');
+        ev.currentTarget.textContent = c ? '+' : '−';
+      });
       makeFloatingDraggable(floatingSlidersFallback, floatingSlidersFallback.querySelector('.floating-detached-head'));
       document.body.appendChild(floatingSlidersFallback);
       if (dom.detachSlidersBtn) dom.detachSlidersBtn.textContent = 'Dock Sliders';
@@ -2347,10 +2404,10 @@ function frame(nowMs) {
     if (facePaneActive) {
       for (const [chId, entry] of channelDomMap.entries()) {
         if (entry.rowEl.classList.contains('hidden')) continue;
-        const val = trackingSignals[chId] || 0;
+        const val = trackingSignals[chId] ?? (entry.ch?.bipolar ? 0.5 : 0);
         if (Math.abs(Number(entry.sliderEl.value) - val) > 0.004) {
           entry.sliderEl.value = val.toFixed(2);
-          entry.valEl.textContent = val.toFixed(2);
+          entry.valEl.textContent = formatTrackingSignalValue(entry.ch, val);
         }
       }
     }
