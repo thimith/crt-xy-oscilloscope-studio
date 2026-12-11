@@ -205,7 +205,7 @@ function resolveBufferViews(gltf, binBytes) {
   return buffers;
 }
 
-function readAccessor(gltf, buffers, accessorIdx) {
+function readAccessor(gltf, buffers, accessorIdx, decodedBvMap = null) {
   const acc = gltf.accessors?.[accessorIdx];
   if (!acc) return null;
   const count = acc.count || 0;
@@ -214,11 +214,18 @@ function readAccessor(gltf, buffers, accessorIdx) {
   const normalized = Boolean(acc.normalized);
   const out = new Float32Array(count * numComps);
 
+  const getSlice = (bvIdx) => {
+    const bv = gltf.bufferViews[bvIdx];
+    if (decodedBvMap && decodedBvMap.has(bvIdx)) {
+      return { buf: decodedBvMap.get(bvIdx), bvOffset: 0, bv };
+    }
+    return { buf: buffers[bv.buffer || 0], bvOffset: bv.byteOffset || 0, bv };
+  };
+
   if (acc.bufferView !== undefined) {
-    const bv = gltf.bufferViews[acc.bufferView];
-    const buf = buffers[bv.buffer || 0];
+    const { buf, bvOffset, bv } = getSlice(acc.bufferView);
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    const baseOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const baseOffset = bvOffset + (acc.byteOffset || 0);
     const stride = bv.byteStride || numComps * compSize;
 
     for (let i = 0; i < count; i += 1) {
@@ -232,15 +239,13 @@ function readAccessor(gltf, buffers, accessorIdx) {
   if (acc.sparse) {
     const sp = acc.sparse;
     const spCount = sp.count || 0;
-    const idxBv = gltf.bufferViews[sp.indices.bufferView];
-    const valBv = gltf.bufferViews[sp.values.bufferView];
-    const idxBuf = buffers[idxBv.buffer || 0];
-    const valBuf = buffers[valBv.buffer || 0];
-    const idxView = new DataView(idxBuf.buffer, idxBuf.byteOffset, idxBuf.byteLength);
-    const valView = new DataView(valBuf.buffer, valBuf.byteOffset, valBuf.byteLength);
+    const idxSlice = getSlice(sp.indices.bufferView);
+    const valSlice = getSlice(sp.values.bufferView);
+    const idxView = new DataView(idxSlice.buf.buffer, idxSlice.buf.byteOffset, idxSlice.buf.byteLength);
+    const valView = new DataView(valSlice.buf.buffer, valSlice.buf.byteOffset, valSlice.buf.byteLength);
     const idxCompSize = COMPONENT_SIZES[sp.indices.componentType] || 2;
-    const idxOffset = (idxBv.byteOffset || 0) + (sp.indices.byteOffset || 0);
-    const valOffset = (valBv.byteOffset || 0) + (sp.values.byteOffset || 0);
+    const idxOffset = idxSlice.bvOffset + (sp.indices.byteOffset || 0);
+    const valOffset = valSlice.bvOffset + (sp.values.byteOffset || 0);
 
     for (let i = 0; i < spCount; i += 1) {
       const vertIdx = readScalarAt(idxView, idxOffset + i * idxCompSize, sp.indices.componentType, false);
@@ -258,6 +263,130 @@ function readAccessor(gltf, buffers, accessorIdx) {
   }
 
   return out;
+}
+
+let _dracoPromise = null;
+async function getDracoDecoderModule() {
+  if (_dracoPromise) return _dracoPromise;
+  _dracoPromise = (async () => {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      if (typeof window.DracoDecoderModule !== 'function') {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = '/vendor/draco/draco_decoder.js';
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('Failed to load bundled Draco decoder script.'));
+          document.head.appendChild(s);
+        });
+      }
+      const resp = await fetch('/vendor/draco/draco_decoder.wasm');
+      if (!resp.ok) throw new Error('Failed to load bundled Draco WASM binary.');
+      const wasmBinary = await resp.arrayBuffer();
+      return window.DracoDecoderModule({ wasmBinary });
+    }
+    const mod = await import('draco3dgltf');
+    const createFn = mod.createDecoderModule || mod.default?.createDecoderModule;
+    return createFn({});
+  })();
+  return _dracoPromise;
+}
+
+let _meshoptPromise = null;
+async function getMeshoptDecoder() {
+  if (_meshoptPromise) return _meshoptPromise;
+  _meshoptPromise = (async () => {
+    const mod = typeof window !== 'undefined'
+      ? await import('/vendor/draco/meshopt_decoder.mjs')
+      : await import('meshoptimizer');
+    const dec = mod.MeshoptDecoder || mod.default?.MeshoptDecoder || mod.default;
+    await dec.ready;
+    return dec;
+  })();
+  return _meshoptPromise;
+}
+
+function decodeDracoAttributeFloat(draco, decoder, geom, uniqueId) {
+  if (uniqueId === undefined) return null;
+  const attr = decoder.GetAttributeByUniqueId(geom, uniqueId);
+  if (!attr || attr.ptr === 0) return null;
+  const numComps = attr.num_components();
+  const numPoints = geom.num_points();
+  const dracoArr = new draco.DracoFloat32Array();
+  try {
+    const ok = decoder.GetAttributeFloatForAllPoints(geom, attr, dracoArr);
+    if (!ok) return null;
+    const expected = numPoints * numComps;
+    const out = new Float32Array(expected);
+    for (let i = 0; i < expected; i += 1) {
+      out[i] = dracoArr.GetValue(i);
+    }
+    return out;
+  } finally {
+    draco.destroy(dracoArr);
+  }
+}
+
+function decodeDracoPrimitive(gltf, buffers, prim, draco, decodedBvMap) {
+  const ext = prim.extensions?.KHR_draco_mesh_compression;
+  if (!ext || ext.bufferView === undefined) return null;
+  const bv = gltf.bufferViews[ext.bufferView];
+  const srcBuf = decodedBvMap?.has(ext.bufferView) ? decodedBvMap.get(ext.bufferView) : buffers[bv.buffer || 0];
+  const byteOffset = decodedBvMap?.has(ext.bufferView) ? 0 : (bv.byteOffset || 0);
+  const raw = srcBuf.subarray(byteOffset, byteOffset + bv.byteLength);
+
+  const decoder = new draco.Decoder();
+  const decBuf = new draco.DecoderBuffer();
+  let geom = null;
+  try {
+    decBuf.Init(new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength), raw.byteLength);
+    const geomType = decoder.GetEncodedGeometryType(decBuf);
+    let status;
+    if (geomType === draco.TRIANGULAR_MESH) {
+      geom = new draco.Mesh();
+      status = decoder.DecodeBufferToMesh(decBuf, geom);
+    } else if (geomType === draco.POINT_CLOUD) {
+      geom = new draco.PointCloud();
+      status = decoder.DecodeBufferToPointCloud(decBuf, geom);
+    } else {
+      throw new Error('Unsupported Draco geometry type.');
+    }
+    if (!status.ok()) {
+      throw new Error(`Draco decompression failed: ${status.error_msg()}`);
+    }
+
+    const vertCount = geom.num_points();
+    const positions = decodeDracoAttributeFloat(draco, decoder, geom, ext.attributes?.POSITION);
+    if (!positions || positions.length === 0) {
+      throw new Error('Draco geometry did not contain valid POSITION vertices.');
+    }
+    const joints = decodeDracoAttributeFloat(draco, decoder, geom, ext.attributes?.JOINTS_0);
+    const weights = decodeDracoAttributeFloat(draco, decoder, geom, ext.attributes?.WEIGHTS_0);
+
+    let indices = null;
+    if (geomType === draco.TRIANGULAR_MESH) {
+      const numFaces = geom.num_faces();
+      indices = new Float32Array(numFaces * 3);
+      const faceArr = new draco.DracoInt32Array();
+      try {
+        for (let f = 0; f < numFaces; f += 1) {
+          decoder.GetFaceFromMesh(geom, f, faceArr);
+          const b = f * 3;
+          indices[b] = faceArr.GetValue(0);
+          indices[b + 1] = faceArr.GetValue(1);
+          indices[b + 2] = faceArr.GetValue(2);
+        }
+      } finally {
+        draco.destroy(faceArr);
+      }
+    }
+
+    return { positions, vertCount, joints, weights, indices };
+  } finally {
+    if (geom) draco.destroy(geom);
+    draco.destroy(decBuf);
+    draco.destroy(decoder);
+  }
 }
 
 /**
@@ -336,6 +465,55 @@ function addEdgeUnique(edgeSet, edges, globalOffset, aLocal, bLocal, vertCount) 
  */
 export function parseGlbScene(input) {
   const { gltf, buffers } = parseGlbContainer(input);
+  return parseGlbSceneFromParsed(gltf, buffers, null, null);
+}
+
+/**
+ * Async parser that automatically decompresses `KHR_draco_mesh_compression` and
+ * `EXT_meshopt_compression` before building the scene graph.
+ */
+export async function parseGlbSceneAsync(input) {
+  const { gltf, buffers } = parseGlbContainer(input);
+
+  // 1. Decompress any EXT_meshopt_compression bufferViews first
+  let decodedBvMap = null;
+  const rawBvs = gltf.bufferViews || [];
+  const hasMeshopt = rawBvs.some((bv) => Boolean(bv.extensions?.EXT_meshopt_compression));
+  if (hasMeshopt) {
+    const meshopt = await getMeshoptDecoder();
+    decodedBvMap = new Map();
+    for (let bvi = 0; bvi < rawBvs.length; bvi += 1) {
+      const ext = rawBvs[bvi].extensions?.EXT_meshopt_compression;
+      if (!ext) continue;
+      const srcBuf = buffers[ext.buffer ?? 0];
+      const src = srcBuf.subarray(ext.byteOffset || 0, (ext.byteOffset || 0) + ext.byteLength);
+      const dst = new Uint8Array(ext.count * ext.byteStride);
+      meshopt.decodeGltfBuffer(dst, ext.count, ext.byteStride, src, ext.mode, ext.filter || 'NONE');
+      decodedBvMap.set(bvi, dst);
+    }
+  }
+
+  // 2. Decompress any KHR_draco_mesh_compression mesh primitives
+  let dracoDecodedMap = null;
+  const rawMeshes = gltf.meshes || [];
+  const hasDraco = rawMeshes.some((m) => (m.primitives || []).some((p) => Boolean(p.extensions?.KHR_draco_mesh_compression)));
+  if (hasDraco) {
+    const draco = await getDracoDecoderModule();
+    dracoDecodedMap = new WeakMap();
+    for (const mesh of rawMeshes) {
+      for (const prim of mesh.primitives || []) {
+        if (prim.extensions?.KHR_draco_mesh_compression) {
+          const decoded = decodeDracoPrimitive(gltf, buffers, prim, draco, decodedBvMap);
+          if (decoded) dracoDecodedMap.set(prim, decoded);
+        }
+      }
+    }
+  }
+
+  return parseGlbSceneFromParsed(gltf, buffers, decodedBvMap, dracoDecodedMap);
+}
+
+function parseGlbSceneFromParsed(gltf, buffers, decodedBvMap, dracoDecodedMap) {
   const rawNodes = gltf.nodes || [];
   const rawMeshes = gltf.meshes || [];
   const rawSkins = gltf.skins || [];
@@ -395,16 +573,35 @@ export function parseGlbScene(input) {
     const defaultWeights = Array.isArray(mesh.weights) ? Float32Array.from(mesh.weights) : null;
     const primitives = [];
     for (const prim of mesh.primitives || []) {
-      const posIdx = prim.attributes?.POSITION;
-      if (posIdx === undefined) continue;
-      const positions = readAccessor(gltf, buffers, posIdx);
-      if (!positions || positions.length === 0) continue;
-      const vertCount = Math.floor(positions.length / 3);
-      const joints = prim.attributes.JOINTS_0 !== undefined ? readAccessor(gltf, buffers, prim.attributes.JOINTS_0) : null;
-      const weights = prim.attributes.WEIGHTS_0 !== undefined ? readAccessor(gltf, buffers, prim.attributes.WEIGHTS_0) : null;
-      const indices = prim.indices !== undefined ? readAccessor(gltf, buffers, prim.indices) : null;
+      const dracoData = dracoDecodedMap ? dracoDecodedMap.get(prim) : null;
+      let positions = null;
+      let vertCount = 0;
+      let joints = null;
+      let weights = null;
+      let indices = null;
+
+      if (dracoData) {
+        positions = dracoData.positions;
+        vertCount = dracoData.vertCount;
+        joints = dracoData.joints;
+        weights = dracoData.weights;
+        indices = dracoData.indices;
+      } else {
+        const posIdx = prim.attributes?.POSITION;
+        if (posIdx === undefined) continue;
+        if (prim.extensions?.KHR_draco_mesh_compression) {
+          throw new Error('This .GLB uses Draco compression — load via async GLB importer.');
+        }
+        positions = readAccessor(gltf, buffers, posIdx, decodedBvMap);
+        if (!positions || positions.length === 0) continue;
+        vertCount = Math.floor(positions.length / 3);
+        joints = prim.attributes.JOINTS_0 !== undefined ? readAccessor(gltf, buffers, prim.attributes.JOINTS_0, decodedBvMap) : null;
+        weights = prim.attributes.WEIGHTS_0 !== undefined ? readAccessor(gltf, buffers, prim.attributes.WEIGHTS_0, decodedBvMap) : null;
+        indices = prim.indices !== undefined ? readAccessor(gltf, buffers, prim.indices, decodedBvMap) : null;
+      }
+
       const targets = (prim.targets || [])
-        .map((tgt) => (tgt.POSITION !== undefined ? readAccessor(gltf, buffers, tgt.POSITION) : null))
+        .map((tgt) => (tgt.POSITION !== undefined ? readAccessor(gltf, buffers, tgt.POSITION, decodedBvMap) : null))
         .filter(Boolean);
       const mode = prim.mode ?? 4; // 4 = TRIANGLES, 1 = LINES, 3 = LINE_STRIP, 0 = POINTS
 
@@ -416,7 +613,7 @@ export function parseGlbScene(input) {
   // Parse skins
   const skins = rawSkins.map((sk) => {
     const joints = sk.joints || [];
-    const invBindFlat = sk.inverseBindMatrices !== undefined ? readAccessor(gltf, buffers, sk.inverseBindMatrices) : null;
+    const invBindFlat = sk.inverseBindMatrices !== undefined ? readAccessor(gltf, buffers, sk.inverseBindMatrices, decodedBvMap) : null;
     const invBindMats = joints.map((_, ji) => {
       if (invBindFlat && invBindFlat.length >= (ji + 1) * 16) {
         return invBindFlat.subarray(ji * 16, ji * 16 + 16);
@@ -543,8 +740,8 @@ export function parseGlbScene(input) {
   // Parse animations
   const animations = rawAnims.map((anim, aIdx) => {
     const samplers = (anim.samplers || []).map((smp) => {
-      const input = readAccessor(gltf, buffers, smp.input) || new Float32Array([0]);
-      const output = readAccessor(gltf, buffers, smp.output) || new Float32Array([0]);
+      const input = readAccessor(gltf, buffers, smp.input, decodedBvMap) || new Float32Array([0]);
+      const output = readAccessor(gltf, buffers, smp.output, decodedBvMap) || new Float32Array([0]);
       return {
         input,
         output,
@@ -599,7 +796,11 @@ export function parseGlbScene(input) {
     if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
   }
   scene.center = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5];
-  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-4);
+  const rawSpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+  if (!Number.isFinite(rawSpan) || (totalVertices > 1 && rawSpan < 1e-6)) {
+    throw new Error('GLB vertices collapsed to zero size (check Draco/Meshopt compression or valid mesh attributes).');
+  }
+  const span = Math.max(rawSpan, 1e-4);
   scene.normScale = 1.45 / span;
 
   return scene;

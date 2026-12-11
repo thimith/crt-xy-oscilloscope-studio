@@ -23,7 +23,7 @@ import {
   compileMeshToScopeTarget
 } from './objLoader3d.js';
 import {
-  parseGlbScene,
+  parseGlbSceneAsync,
   compileGlbSceneToScopeTarget,
   updateGlbScopeTargetPositions
 } from './glbLoader.js';
@@ -801,15 +801,21 @@ function applyPreset(preset, { silent = false } = {}) {
           if (restored?.file) break;
         }
         if (restored?.file) {
-          await handleObjFile(restored.file, { silent: true, skipPersist: true });
+          pending3dPresetId = null;
+          await handleObjFile(restored.file, { silent: true, skipPersist: true, preserveCurrentSettings: true });
           showBanner(`Loaded 3D Preset: ${preset.name} (${restored.name})`);
         } else {
-          const msg = `Preset "${preset.name}" needs 3D file "${expectedName || s.targetId}" (not in local storage — click Load 3D .OBJ/.GLB to attach).`;
+          pending3dPresetId = preset.id;
+          const msg = `Preset "${preset.name}" needs 3D file "${expectedName || s.targetId}" — click Load 3D .OBJ/.GLB once to attach & save it.`;
           logConsoleEntry('error', '3D Preset', msg);
           showBanner(msg, 5200);
         }
       })();
+    } else {
+      pending3dPresetId = null;
     }
+  } else {
+    pending3dPresetId = null;
   }
 
   if (!silent) showBanner(`Loaded Patch: ${preset.name}`);
@@ -1045,19 +1051,23 @@ function syncGlbAnimationControls() {
   }
 }
 
-async function handleObjFile(file, { silent = false, skipPersist = false } = {}) {
+let pending3dPresetId = null;
+
+async function handleObjFile(file, { silent = false, skipPersist = false, preserveCurrentSettings = false } = {}) {
   if (!file) return;
   const name = file.name || 'model';
   if (/\.(glb|gltf)$/i.test(name)) {
     try {
       const data = /\.gltf$/i.test(name) ? await file.text() : await file.arrayBuffer();
-      const scene = parseGlbScene(data);
+      const scene = await parseGlbSceneAsync(data);
       state.uploadedGlb = { scene, name };
       state.uploaded3dFile = file;
-      if (!skipPersist) savePersistedMedia('active_3d_file', file);
-      state.glbClipIdx = 0;
-      state.glbAnimPlaying = true;
-      glbAnimPhaseSec = 0;
+      if (!skipPersist) await savePersistedMedia('active_3d_file', file);
+      if (!preserveCurrentSettings) {
+        state.glbClipIdx = 0;
+        state.glbAnimPlaying = true;
+        glbAnimPhaseSec = 0;
+      }
       if (!dom.targetSelect.querySelector('option[value="__uploaded_glb__"]')) {
         const opt = document.createElement('option');
         opt.value = '__uploaded_glb__';
@@ -1073,11 +1083,28 @@ async function handleObjFile(file, { silent = false, skipPersist = false } = {})
       syncGlbAnimationControls();
       rebuildTargetGeometry();
       redrawGraticule();
+
+      // If user clicked a saved 3D preset earlier that was missing its GLB binary, bind & persist it automatically!
+      if (pending3dPresetId && !skipPersist) {
+        const targetPreset = presetStore.getById(pending3dPresetId);
+        pending3dPresetId = null;
+        if (targetPreset && !targetPreset.factory) {
+          const mediaKey = `preset_3d_${targetPreset.id}`;
+          await savePersistedMedia(mediaKey, file);
+          targetPreset.settings.uploaded3dMeta = { mediaKey, fileName: name, targetId: '__uploaded_glb__' };
+          targetPreset.settings.targetId = '__uploaded_glb__';
+          presetStore.persist();
+          saveDesktopConfig();
+          renderUserPresetList();
+          if (!silent) showBanner(`Attached "${name}" to preset "${targetPreset.name}" ✓`, 4000);
+          return;
+        }
+      }
       if (!silent) showBanner(`GLB 3D Mapped: ${name}${animNote}`);
     } catch (err) {
       const msg = err?.message || '3D .GLB parse failed';
       logConsoleEntry('error', 'GLB Load', msg);
-      showBanner(msg, 4500);
+      showBanner(msg, 4800);
     }
     return;
   }
@@ -1086,7 +1113,7 @@ async function handleObjFile(file, { silent = false, skipPersist = false } = {})
     const mesh = parseObjText(text);
     state.uploadedObj = { mesh, name };
     state.uploaded3dFile = file;
-    if (!skipPersist) savePersistedMedia('active_3d_file', file);
+    if (!skipPersist) await savePersistedMedia('active_3d_file', file);
     if (!dom.targetSelect.querySelector('option[value="__uploaded_obj__"]')) {
       const opt = document.createElement('option');
       opt.value = '__uploaded_obj__';
@@ -1101,11 +1128,27 @@ async function handleObjFile(file, { silent = false, skipPersist = false } = {})
     syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
+
+    if (pending3dPresetId && !skipPersist) {
+      const targetPreset = presetStore.getById(pending3dPresetId);
+      pending3dPresetId = null;
+      if (targetPreset && !targetPreset.factory) {
+        const mediaKey = `preset_3d_${targetPreset.id}`;
+        await savePersistedMedia(mediaKey, file);
+        targetPreset.settings.uploaded3dMeta = { mediaKey, fileName: name, targetId: '__uploaded_obj__' };
+        targetPreset.settings.targetId = '__uploaded_obj__';
+        presetStore.persist();
+        saveDesktopConfig();
+        renderUserPresetList();
+        if (!silent) showBanner(`Attached "${name}" to preset "${targetPreset.name}" ✓`, 4000);
+        return;
+      }
+    }
     if (!silent) showBanner(`3D Mesh Mapped: ${state.uploadedObj.name}`);
   } catch (err) {
     const msg = err?.message || '3D .OBJ parse failed';
     logConsoleEntry('error', 'OBJ Load', msg);
-    showBanner(msg, 4000);
+    showBanner(msg, 4500);
   }
 }
 
@@ -2194,13 +2237,15 @@ function initUI() {
     });
   }
 
-  // Image & 3D OBJ controls
+  // Image & 3D OBJ controls (reset input.value so re-picking the same file always fires change)
   dom.imageFileInput.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) handleImageFile(file);
   });
   dom.objFileInput.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) handleObjFile(file);
   });
   dom.clearImageBtn.addEventListener('click', () => {

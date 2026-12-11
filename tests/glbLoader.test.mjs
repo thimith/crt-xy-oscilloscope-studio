@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseGlbContainer,
   parseGlbScene,
+  parseGlbSceneAsync,
   compileGlbSceneToScopeTarget,
   updateGlbScopeTargetPositions
 } from '../public/glbLoader.js';
@@ -140,4 +141,70 @@ test('parseGlbContainer & parseGlbScene extract animated triangle mesh, hierarch
   updateGlbScopeTargetPositions(scene, target, 0, 0.5);
   assert.ok(target.x[0] > xAt0 + 0.5, 'Animated GLB translation moves target.x cleanly');
   assert.ok(target.y[0] > yAt0 + 0.25, 'Animated GLB morph weight moves target.y cleanly');
+});
+
+test('parseGlbSceneAsync decodes KHR_draco_mesh_compression meshes accurately', async () => {
+  const dracoMod = await import('draco3dgltf');
+  const createEncoder = dracoMod.createEncoderModule || dracoMod.default?.createEncoderModule;
+  const encoderMod = await createEncoder({});
+  const encoder = new encoderMod.Encoder();
+  const builder = new encoderMod.MeshBuilder();
+  const mesh = new encoderMod.Mesh();
+
+  const verts = new Float32Array([
+    -1, -1, 0,
+     1, -1, 0,
+     0,  1, 0,
+     0,  0, 1
+  ]);
+  const indices = new Uint32Array([0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3]);
+  builder.AddFacesToMesh(mesh, 4, indices);
+  const posAttrId = builder.AddFloatAttributeToMesh(mesh, encoderMod.POSITION, 4, 3, verts);
+
+  const encoded = new encoderMod.DracoInt8Array();
+  encoder.SetSpeedOptions(5, 5);
+  const byteLen = encoder.EncodeMeshToDracoBuffer(mesh, encoded);
+  const dracoBytes = new Uint8Array(byteLen);
+  for (let i = 0; i < byteLen; i += 1) dracoBytes[i] = encoded.GetValue(i);
+
+  encoderMod.destroy(encoded);
+  encoderMod.destroy(mesh);
+  encoderMod.destroy(builder);
+  encoderMod.destroy(encoder);
+
+  // Accessors WITHOUT bufferViews (just like real Draco-compressed glTF!)
+  const gltf = {
+    asset: { version: '2.0' },
+    extensionsUsed: ['KHR_draco_mesh_compression'],
+    extensionsRequired: ['KHR_draco_mesh_compression'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: 'DracoTetra', mesh: 0 }],
+    meshes: [{
+      primitives: [{
+        attributes: { POSITION: 0 },
+        indices: 1,
+        extensions: {
+          KHR_draco_mesh_compression: {
+            bufferView: 0,
+            attributes: { POSITION: posAttrId }
+          }
+        }
+      }]
+    }],
+    buffers: [{ byteLength: dracoBytes.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: dracoBytes.byteLength }],
+    accessors: [
+      { componentType: 5126, count: 4, type: 'VEC3' },
+      { componentType: 5123, count: 12, type: 'SCALAR' }
+    ]
+  };
+
+  const glbBuf = buildTestGlb(gltf, dracoBytes);
+  const scene = await parseGlbSceneAsync(glbBuf);
+  assert.ok(scene.verticesCount >= 4, 'Draco decoded vertices cleanly');
+  assert.ok(scene.edges.length >= 6, 'Draco decoded tetrahedron edges cleanly');
+  const target = compileGlbSceneToScopeTarget(scene, { maxPoints: 400, meshSampleMode: 'wireframe' });
+  assert.equal(target.is3D, true);
+  assert.ok(target.count >= 12);
 });
