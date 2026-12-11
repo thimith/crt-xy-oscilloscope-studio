@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -222,6 +223,18 @@ ipcMain.handle('desktop:loadConfig', async () => {
   }
 });
 
+function writeDesktopConfigSync(cfg) {
+  const userDir = app.getPath('userData');
+  const cfgPath = path.join(userDir, 'vj-studio-config.json');
+  try {
+    fsSync.mkdirSync(userDir, { recursive: true });
+    fsSync.writeFileSync(cfgPath, JSON.stringify(cfg || {}, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 ipcMain.handle('desktop:saveConfig', async (_ev, cfg) => {
   const userDir = app.getPath('userData');
   const cfgPath = path.join(userDir, 'vj-studio-config.json');
@@ -232,6 +245,10 @@ ipcMain.handle('desktop:saveConfig', async (_ev, cfg) => {
   } catch {
     return false;
   }
+});
+
+ipcMain.on('desktop:saveConfigSync', (ev, cfg) => {
+  ev.returnValue = writeDesktopConfigSync(cfg);
 });
 
 ipcMain.handle('desktop:checkUpdates', async () => {

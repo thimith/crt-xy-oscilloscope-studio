@@ -40,7 +40,7 @@ import {
 } from './scopeDistortion.js';
 import { ScopeWebGL2Renderer } from './scopeRenderer.js';
 import { GRATICULE_STYLES, renderGraticule } from './graticule.js';
-import { FACTORY_PRESETS, ScopePresetStore } from './presets.js';
+import { FACTORY_PRESETS, ScopePresetStore, FaceRigStore } from './presets.js';
 import { FACE_BODY_CHANNELS, TRACKING_CATEGORIES, FaceBodyTracker, resolveTrackingChannel } from './faceBodyTracker.js';
 import { ParamModulator } from './paramModulator.js';
 import { MidiController } from './midiController.js';
@@ -271,6 +271,7 @@ const dom = {
   presetConfirmModal: document.getElementById('presetConfirmModal'),
   presetConfirmTitle: document.getElementById('presetConfirmTitle'),
   presetConfirmMsg: document.getElementById('presetConfirmMsg'),
+  presetConfirmInput: document.getElementById('presetConfirmInput'),
   presetConfirmCancelBtn: document.getElementById('presetConfirmCancelBtn'),
   presetConfirmOkBtn: document.getElementById('presetConfirmOkBtn'),
   clearImageBtn: document.getElementById('clearImageBtn'),
@@ -317,6 +318,10 @@ const dom = {
   faceCamStatus: document.getElementById('faceCamStatus'),
   clearAllLinksBtn: document.getElementById('clearAllLinksBtn'),
   activeLinksSummary: document.getElementById('activeLinksSummary'),
+  faceRigNameInput: document.getElementById('faceRigNameInput'),
+  saveFaceRigBtn: document.getElementById('saveFaceRigBtn'),
+  faceRigList: document.getElementById('faceRigList'),
+  faceRigCountBadge: document.getElementById('faceRigCountBadge'),
   faceTabCamHost: document.getElementById('faceTabCamHost'),
   faceCamBlock: document.getElementById('faceCamBlock'),
   faceTabChannelsHost: document.getElementById('faceTabChannelsHost'),
@@ -363,6 +368,7 @@ const dom = {
 
 const audioEngine = new ScopeAudioEngine();
 const presetStore = new ScopePresetStore();
+const faceRigStore = new FaceRigStore();
 const renderer = new ScopeWebGL2Renderer(dom.scopeCanvas, MAX_BUFFER_VERTS);
 const tracker = new FaceBodyTracker();
 const modulator = new ParamModulator();
@@ -559,83 +565,91 @@ function syncCanvasSizes() {
   }
 }
 
+// Precision up-to-4-decimal display formatters (preserving .00/.0 readability at clean increments)
+const fmtDec = (v, minDec = 2) => formatParamBoxValue(v, { minDecimals: minDec });
+const fmtSignedDec = (v, minDec = 2) => {
+  const n = (Math.round(Number(v) * 10000) / 10000) || 0;
+  return `${n >= 0 ? '+' : ''}${formatParamBoxValue(n, { minDecimals: minDec })}`;
+};
+const fmtPctDec = (v) => `${formatParamBoxValue(Number(v) * 100, { minDecimals: 0 })}%`;
+
 // Generic slider binder
 const sliderSpecs = [
-  ['baseFreqSlider', 'baseFreqVal', 'baseFreq', (v) => `${Math.round(v)} Hz`],
-  ['phaseDegSlider', 'phaseDegVal', 'phaseDeg', (v) => `${Math.round(v)} deg`],
-  ['detuneSlider', 'detuneVal', 'detune', (v) => Number(v).toFixed(2)],
-  ['wavefoldSlider', 'wavefoldVal', 'wavefold', (v) => Number(v).toFixed(2)],
-  ['fmAmountSlider', 'fmAmountVal', 'fmAmount', (v) => Number(v).toFixed(2)],
-  ['ringModSlider', 'ringModVal', 'ringMod', (v) => Number(v).toFixed(2)],
-  ['synthCrushSlider', 'synthCrushVal', 'synthCrush', (v) => Number(v).toFixed(2)],
-  ['lfo1RateSlider', 'lfo1RateVal', 'lfo1Rate', (v) => `${Number(v).toFixed(2)} Hz`],
-  ['lfo1AmountSlider', 'lfo1AmountVal', 'lfo1Amount', (v) => Number(v).toFixed(2)],
-  ['lfo2RateSlider', 'lfo2RateVal', 'lfo2Rate', (v) => `${Number(v).toFixed(2)} Hz`],
-  ['lfo2AmountSlider', 'lfo2AmountVal', 'lfo2Amount', (v) => Number(v).toFixed(2)],
-  ['bpmSlider', 'bpmVal', 'bpm', (v) => `${Math.round(v)}`],
-  ['driveSlider', 'driveVal', 'drive', (v) => Number(v).toFixed(2)],
-  ['inputGainSlider', 'inputGainVal', 'inputGain', (v) => Number(v).toFixed(2)],
-  ['eqBassGainSlider', 'eqBassGainVal', 'eqBassGain', (v) => Number(v).toFixed(2)],
-  ['eqMidGainSlider', 'eqMidGainVal', 'eqMidGain', (v) => Number(v).toFixed(2)],
-  ['eqHighGainSlider', 'eqHighGainVal', 'eqHighGain', (v) => Number(v).toFixed(2)],
-  ['eqLowHzSlider', 'eqLowHzVal', 'eqLowHz', (v) => `${Math.round(v)} Hz`],
-  ['eqHighHzSlider', 'eqHighHzVal', 'eqHighHz', (v) => `${Math.round(v)} Hz`],
-  ['kickThresholdSlider', 'kickThresholdVal', 'kickThreshold', (v) => Number(v).toFixed(2)],
+  ['baseFreqSlider', 'baseFreqVal', 'baseFreq', (v) => `${fmtDec(v, 0)} Hz`],
+  ['phaseDegSlider', 'phaseDegVal', 'phaseDeg', (v) => `${fmtDec(v, 0)} deg`],
+  ['detuneSlider', 'detuneVal', 'detune', (v) => fmtDec(v)],
+  ['wavefoldSlider', 'wavefoldVal', 'wavefold', (v) => fmtDec(v)],
+  ['fmAmountSlider', 'fmAmountVal', 'fmAmount', (v) => fmtDec(v)],
+  ['ringModSlider', 'ringModVal', 'ringMod', (v) => fmtDec(v)],
+  ['synthCrushSlider', 'synthCrushVal', 'synthCrush', (v) => fmtDec(v)],
+  ['lfo1RateSlider', 'lfo1RateVal', 'lfo1Rate', (v) => `${fmtDec(v)} Hz`],
+  ['lfo1AmountSlider', 'lfo1AmountVal', 'lfo1Amount', (v) => fmtDec(v)],
+  ['lfo2RateSlider', 'lfo2RateVal', 'lfo2Rate', (v) => `${fmtDec(v)} Hz`],
+  ['lfo2AmountSlider', 'lfo2AmountVal', 'lfo2Amount', (v) => fmtDec(v)],
+  ['bpmSlider', 'bpmVal', 'bpm', (v) => `${fmtDec(v, 0)}`],
+  ['driveSlider', 'driveVal', 'drive', (v) => fmtDec(v)],
+  ['inputGainSlider', 'inputGainVal', 'inputGain', (v) => fmtDec(v)],
+  ['eqBassGainSlider', 'eqBassGainVal', 'eqBassGain', (v) => fmtDec(v)],
+  ['eqMidGainSlider', 'eqMidGainVal', 'eqMidGain', (v) => fmtDec(v)],
+  ['eqHighGainSlider', 'eqHighGainVal', 'eqHighGain', (v) => fmtDec(v)],
+  ['eqLowHzSlider', 'eqLowHzVal', 'eqLowHz', (v) => `${fmtDec(v, 0)} Hz`],
+  ['eqHighHzSlider', 'eqHighHzVal', 'eqHighHz', (v) => `${fmtDec(v, 0)} Hz`],
+  ['kickThresholdSlider', 'kickThresholdVal', 'kickThreshold', (v) => fmtDec(v)],
 
   ['maxPointsSlider', 'maxPointsVal', 'maxPoints', (v) => `${Math.round(v)}`, true],
-  ['thresholdSlider', 'thresholdVal', 'threshold', (v) => Number(v).toFixed(2), true],
-  ['imgContrastSlider', 'imgContrastVal', 'imgContrast', (v) => Number(v).toFixed(2), true],
+  ['thresholdSlider', 'thresholdVal', 'threshold', (v) => fmtDec(v), true],
+  ['imgContrastSlider', 'imgContrastVal', 'imgContrast', (v) => fmtDec(v), true],
   ['scanLineCountSlider', 'scanLineCountVal', 'scanLineCount', (v) => `${Math.round(v)}`, true],
-  ['imageScaleSlider', 'imageScaleVal', 'imageScale', (v) => Number(v).toFixed(2)],
-  ['imageRotationSlider', 'imageRotationVal', 'imageRotation', (v) => `${Math.round(v)} deg`],
+  ['imageScaleSlider', 'imageScaleVal', 'imageScale', (v) => fmtDec(v)],
+  ['imageRotationSlider', 'imageRotationVal', 'imageRotation', (v) => `${fmtDec(v, 0)} deg`],
 
-  ['beamWidthSlider', 'beamWidthVal', 'beamWidth', (v) => Number(v).toFixed(1)],
-  ['pointSizeSlider', 'pointSizeVal', 'pointSize', (v) => Number(v).toFixed(1)],
-  ['pointOverlaySlider', 'pointOverlayVal', 'pointOverlay', (v) => Number(v).toFixed(2)],
-  ['tracerMixSlider', 'tracerMixVal', 'tracerMix', (v) => Number(v).toFixed(2)],
-  ['tracerSpeedSlider', 'tracerSpeedVal', 'tracerSpeed', (v) => Number(v).toFixed(1)],
-  ['tracerTailSlider', 'tracerTailVal', 'tracerTail', (v) => Number(v).toFixed(2)],
-  ['intensitySlider', 'intensityVal', 'intensity', (v) => Number(v).toFixed(2)],
-  ['focusSlider', 'focusVal', 'focus', (v) => Number(v).toFixed(2)],
-  ['bloomAmountSlider', 'bloomAmountVal', 'bloomAmount', (v) => Number(v).toFixed(2)],
-  ['persistenceSlider', 'persistenceVal', 'persistence', (v) => Number(v).toFixed(2)],
-  ['feedbackZoomSlider', 'feedbackZoomVal', 'feedbackZoom', (v) => Number(v).toFixed(2)],
+  ['beamWidthSlider', 'beamWidthVal', 'beamWidth', (v) => fmtDec(v, 1)],
+  ['pointSizeSlider', 'pointSizeVal', 'pointSize', (v) => fmtDec(v, 1)],
+  ['pointOverlaySlider', 'pointOverlayVal', 'pointOverlay', (v) => fmtDec(v)],
+  ['tracerMixSlider', 'tracerMixVal', 'tracerMix', (v) => fmtDec(v)],
+  ['tracerSpeedSlider', 'tracerSpeedVal', 'tracerSpeed', (v) => fmtDec(v, 1)],
+  ['tracerTailSlider', 'tracerTailVal', 'tracerTail', (v) => fmtDec(v)],
+  ['intensitySlider', 'intensityVal', 'intensity', (v) => fmtDec(v)],
+  ['focusSlider', 'focusVal', 'focus', (v) => fmtDec(v)],
+  ['bloomAmountSlider', 'bloomAmountVal', 'bloomAmount', (v) => fmtDec(v)],
+  ['persistenceSlider', 'persistenceVal', 'persistence', (v) => fmtDec(v)],
+  ['feedbackZoomSlider', 'feedbackZoomVal', 'feedbackZoom', (v) => fmtDec(v)],
 
-  ['audioWarpSlider', 'audioWarpVal', 'audioWarp', (v) => Number(v).toFixed(2)],
-  ['xyBlendSlider', 'xyBlendVal', 'xyBlend', (v) => Number(v).toFixed(2)],
-  ['fmShredSlider', 'fmShredVal', 'fmShred', (v) => Number(v).toFixed(2)],
-  ['bitcrushSlider', 'bitcrushVal', 'bitcrush', (v) => Number(v).toFixed(2)],
-  ['hsyncTearSlider', 'hsyncTearVal', 'hsyncTear', (v) => Number(v).toFixed(2)],
-  ['magnetCurlSlider', 'magnetCurlVal', 'magnetCurl', (v) => Number(v).toFixed(2)],
+  ['audioWarpSlider', 'audioWarpVal', 'audioWarp', (v) => fmtDec(v)],
+  ['xyBlendSlider', 'xyBlendVal', 'xyBlend', (v) => fmtDec(v)],
+  ['fmShredSlider', 'fmShredVal', 'fmShred', (v) => fmtDec(v)],
+  ['bitcrushSlider', 'bitcrushVal', 'bitcrush', (v) => fmtDec(v)],
+  ['hsyncTearSlider', 'hsyncTearVal', 'hsyncTear', (v) => fmtDec(v)],
+  ['magnetCurlSlider', 'magnetCurlVal', 'magnetCurl', (v) => fmtDec(v)],
   ['symmetryFoldSlider', 'symmetryFoldVal', 'symmetryFold', (v) => `${Math.round(v)}`],
-  ['jitterSlider', 'jitterVal', 'jitter', (v) => Number(v).toFixed(2)],
-  ['retraceGlitchSlider', 'retraceGlitchVal', 'retraceGlitch', (v) => Number(v).toFixed(2)],
+  ['jitterSlider', 'jitterVal', 'jitter', (v) => fmtDec(v)],
+  ['retraceGlitchSlider', 'retraceGlitchVal', 'retraceGlitch', (v) => fmtDec(v)],
 
-  ['ruttDepthSlider', 'ruttDepthVal', 'ruttDepth', (v) => Number(v).toFixed(2)],
-  ['autoSpin3DSlider', 'autoSpin3DVal', 'autoSpin3D', (v) => Number(v).toFixed(2)],
-  ['tiltXSlider', 'tiltXVal', 'tiltX', (v) => `${Math.round(v)} deg`],
-  ['tiltYSlider', 'tiltYVal', 'tiltY', (v) => `${Math.round(v)} deg`],
-  ['tiltZSlider', 'tiltZVal', 'tiltZ', (v) => `${Math.round(v)} deg`],
-  ['rgbSplitSlider', 'rgbSplitVal', 'rgbSplit', (v) => Number(v).toFixed(2)],
-  ['gritSlider', 'gritVal', 'grit', (v) => Number(v).toFixed(2)],
-  ['scanlinesSlider', 'scanlinesVal', 'scanlines', (v) => Number(v).toFixed(2)],
-  ['curvatureSlider', 'curvatureVal', 'curvature', (v) => Number(v).toFixed(2)],
+  ['ruttDepthSlider', 'ruttDepthVal', 'ruttDepth', (v) => fmtDec(v)],
+  ['autoSpin3DSlider', 'autoSpin3DVal', 'autoSpin3D', (v) => fmtDec(v)],
+  ['tiltXSlider', 'tiltXVal', 'tiltX', (v) => `${fmtDec(v, 0)} deg`],
+  ['tiltYSlider', 'tiltYVal', 'tiltY', (v) => `${fmtDec(v, 0)} deg`],
+  ['tiltZSlider', 'tiltZVal', 'tiltZ', (v) => `${fmtDec(v, 0)} deg`],
+  ['rgbSplitSlider', 'rgbSplitVal', 'rgbSplit', (v) => fmtDec(v)],
+  ['gritSlider', 'gritVal', 'grit', (v) => fmtDec(v)],
+  ['scanlinesSlider', 'scanlinesVal', 'scanlines', (v) => fmtDec(v)],
+  ['curvatureSlider', 'curvatureVal', 'curvature', (v) => fmtDec(v)],
 
-  ['hueDegSlider', 'hueDegVal', 'hueDeg', (v) => `${Math.round(v)} deg`],
-  ['saturationSlider', 'saturationVal', 'saturation', (v) => Number(v).toFixed(2)],
-  ['contrastSlider', 'contrastVal', 'contrast', (v) => Number(v).toFixed(2)],
-  ['brightnessSlider', 'brightnessVal', 'brightness', (v) => Number(v).toFixed(2)],
-  ['gammaSlider', 'gammaVal', 'gamma', (v) => Number(v).toFixed(2)],
+  ['hueDegSlider', 'hueDegVal', 'hueDeg', (v) => `${fmtDec(v, 0)} deg`],
+  ['saturationSlider', 'saturationVal', 'saturation', (v) => fmtDec(v)],
+  ['contrastSlider', 'contrastVal', 'contrast', (v) => fmtDec(v)],
+  ['brightnessSlider', 'brightnessVal', 'brightness', (v) => fmtDec(v)],
+  ['gammaSlider', 'gammaVal', 'gamma', (v) => fmtDec(v)],
 
-  ['gridOpacitySlider', 'gridOpacityVal', 'gridOpacity', (v) => Number(v).toFixed(2), false, true],
+  ['gridOpacitySlider', 'gridOpacityVal', 'gridOpacity', (v) => fmtDec(v), false, true],
   ['gridDivisionsSlider', 'gridDivisionsVal', 'gridDivisions', (v) => `${Math.round(v)}`, false, true],
 
-  ['bgVideoOpacitySlider', 'bgVideoOpacityVal', 'bgVideoOpacity', (v) => `${Math.round(Number(v) * 100)}%`],
-  ['bgVideoScaleSlider', 'bgVideoScaleVal', 'bgVideoScale', (v) => `${Number(v).toFixed(2)}x`],
-  ['bgVideoXSlider', 'bgVideoXVal', 'bgVideoX', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
-  ['bgVideoYSlider', 'bgVideoYVal', 'bgVideoY', (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}`],
-  ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => `${Math.round(Number(v) * 100)}%`],
-  ['glbSpeedSlider', 'glbSpeedVal', 'glbSpeed', (v) => `${Number(v).toFixed(2)}x`]
+  ['bgVideoOpacitySlider', 'bgVideoOpacityVal', 'bgVideoOpacity', (v) => fmtPctDec(v)],
+  ['bgVideoScaleSlider', 'bgVideoScaleVal', 'bgVideoScale', (v) => `${fmtDec(v)}x`],
+  ['bgVideoXSlider', 'bgVideoXVal', 'bgVideoX', (v) => fmtSignedDec(v)],
+  ['bgVideoYSlider', 'bgVideoYVal', 'bgVideoY', (v) => fmtSignedDec(v)],
+  ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => fmtPctDec(v)],
+  ['glbSpeedSlider', 'glbSpeedVal', 'glbSpeed', (v) => `${fmtDec(v)}x`]
 ];
 
 function syncAudioEngineFromState(s = state) {
@@ -705,7 +719,8 @@ function renderEqButtons() {
       state.eqLowHz = preset.eqLowHz;
       state.eqHighHz = preset.eqHighHz;
       attachShiftPrecisionSliders(document);
-  syncAllControlsFromState();
+      syncAllControlsFromState();
+      recordUndoStep(`EQ: ${preset.label}`);
       showBanner(`EQ Applied: ${preset.label}`);
     });
     dom.eqPresetButtons.appendChild(btn);
@@ -787,20 +802,223 @@ function syncAllControlsFromState() {
   renderFactoryPresetList();
 }
 
+const LAST_SESSION_KEY = 'oscilloscope_last_session_v1';
 let desktopHydrated = !window.crtDesktop?.loadConfig;
+let lastSessionSaveTimer = null;
+
+function getActiveTabName() {
+  return document.querySelector('.rack-tab.active')?.dataset?.tab || 'sound';
+}
+
+function setActiveTabName(name) {
+  if (!name) return;
+  const tabs = Array.from(document.querySelectorAll('.rack-tab'));
+  const panes = Array.from(document.querySelectorAll('.tab-pane'));
+  if (!tabs.some((t) => t.dataset.tab === name)) return;
+  tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
+}
+
+function loadLocalLastSession() {
+  try {
+    const raw = window.localStorage?.getItem(LAST_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.state ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildDesktopConfigPayload(lastSession = null) {
+  return {
+    userPresets: presetStore.userPresets,
+    defaultPresetId: presetStore.getDefaultPresetId(),
+    faceRigs: faceRigStore.rigs,
+    modLinks: modulator.exportLinksMap(),
+    midiMappings: midi.mappings,
+    lastSession: lastSession || loadLocalLastSession() || null
+  };
+}
 
 function saveDesktopConfig() {
   if (!window.crtDesktop?.saveConfig || !desktopHydrated) return;
   try {
-    window.crtDesktop.saveConfig({
-      userPresets: presetStore.userPresets,
-      defaultPresetId: presetStore.getDefaultPresetId(),
-      modLinks: modulator.exportLinksMap(),
-      midiMappings: midi.mappings
-    });
+    window.crtDesktop.saveConfig(buildDesktopConfigPayload());
   } catch {
     // Ignore desktop config write failure
   }
+}
+
+function buildLastSessionPayload() {
+  const snap = captureStudioSnapshot();
+  snap.state.synthSpeakerOn = false;
+  if (snap.state.audioSource === 'mic' || snap.state.audioSource === 'system') {
+    snap.state.audioSource = 'synth';
+  }
+  return {
+    state: snap.state,
+    modLinks: snap.modLinks,
+    activeTab: getActiveTabName(),
+    savedAt: Date.now()
+  };
+}
+
+function saveLastSessionNow({ syncDisk = false } = {}) {
+  const payload = buildLastSessionPayload();
+  try {
+    window.localStorage?.setItem(LAST_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota error
+  }
+  if (desktopHydrated) {
+    const fullCfg = buildDesktopConfigPayload(payload);
+    if (syncDisk && window.crtDesktop?.saveConfigSync) {
+      try {
+        window.crtDesktop.saveConfigSync(fullCfg);
+      } catch {}
+    } else if (window.crtDesktop?.saveConfig) {
+      try {
+        window.crtDesktop.saveConfig(fullCfg);
+      } catch {}
+    }
+  }
+  return payload;
+}
+
+function scheduleLastSessionSave() {
+  clearTimeout(lastSessionSaveTimer);
+  lastSessionSaveTimer = setTimeout(() => {
+    saveLastSessionNow({ syncDisk: false });
+  }, 220);
+}
+
+function applyLastSession(session) {
+  if (!session || typeof session !== 'object' || !session.state) return false;
+  for (const [k, v] of Object.entries(session.state)) {
+    if (k in state && !UNDO_EXCLUDE_KEYS.has(k) && v !== undefined) {
+      state[k] = v;
+    }
+  }
+  if (session.modLinks && typeof session.modLinks === 'object') {
+    modulator.setLinksMap(session.modLinks);
+  }
+  if (session.activeTab) {
+    setActiveTabName(session.activeTab);
+  }
+  attachShiftPrecisionSliders(document);
+  syncAllControlsFromState();
+  syncGlbAnimationControls();
+  refreshModulationBadges();
+  renderFactoryPresetList();
+  renderUserPresetList();
+  renderFaceRigList();
+  rebuildTargetGeometry();
+  redrawGraticule();
+  return true;
+}
+
+const UNDO_EXCLUDE_KEYS = new Set([
+  'uploadedImage',
+  'uploadedObj',
+  'uploadedGlb',
+  'uploaded3dFile',
+  'uploaded3dName',
+  'uploaded3dLibraryId',
+  'bgVideoEnabled'
+]);
+const undoStack = [];
+const redoStack = [];
+const MAX_UNDO_STEPS = 80;
+let isApplyingUndoRedo = false;
+let lastStableSnapshot = null;
+
+function captureStudioSnapshot() {
+  const stateSnap = {};
+  for (const [k, v] of Object.entries(state)) {
+    if (UNDO_EXCLUDE_KEYS.has(k)) continue;
+    if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      stateSnap[k] = v;
+    }
+  }
+  return {
+    state: stateSnap,
+    modLinks: modulator.exportLinksMap()
+  };
+}
+
+function resetUndoHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  lastStableSnapshot = captureStudioSnapshot();
+}
+
+function recordUndoStep(label = 'Edit') {
+  if (isApplyingUndoRedo || !lastStableSnapshot) return;
+  const nextSnap = captureStudioSnapshot();
+  if (JSON.stringify(lastStableSnapshot) === JSON.stringify(nextSnap)) return;
+  undoStack.push({ snap: lastStableSnapshot, label });
+  if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+  redoStack.length = 0;
+  lastStableSnapshot = nextSnap;
+  scheduleLastSessionSave();
+}
+
+function applyStudioSnapshot(snap) {
+  if (!snap) return;
+  isApplyingUndoRedo = true;
+  try {
+    const prevTargetId = state.targetId;
+    const prevAudioSource = state.audioSource;
+    for (const [k, v] of Object.entries(snap.state || {})) {
+      if (k in state && !UNDO_EXCLUDE_KEYS.has(k)) {
+        state[k] = v;
+      }
+    }
+    modulator.setLinksMap(snap.modLinks || {});
+    attachShiftPrecisionSliders(document);
+    syncAllControlsFromState();
+    syncGlbAnimationControls();
+    refreshModulationBadges();
+    renderFactoryPresetList();
+    renderUserPresetList();
+    renderFaceRigList();
+    if (state.targetId !== prevTargetId) rebuildTargetGeometry();
+    if (state.audioSource !== prevAudioSource) {
+      switchAudioSource(state.audioSource, { autoplay: false });
+    }
+    redrawGraticule();
+    saveDesktopConfig();
+    saveLastSessionNow({ syncDisk: false });
+    lastStableSnapshot = captureStudioSnapshot();
+  } finally {
+    isApplyingUndoRedo = false;
+  }
+}
+
+function performUndo() {
+  recordUndoStep('Parameter Edit');
+  if (undoStack.length === 0) {
+    showBanner('Nothing to Undo');
+    return false;
+  }
+  const entry = undoStack.pop();
+  redoStack.push({ snap: captureStudioSnapshot(), label: entry.label });
+  applyStudioSnapshot(entry.snap);
+  showBanner(`Undo: ${entry.label}`);
+  return true;
+}
+
+function performRedo() {
+  if (redoStack.length === 0) {
+    showBanner('Nothing to Redo');
+    return false;
+  }
+  const entry = redoStack.pop();
+  undoStack.push({ snap: captureStudioSnapshot(), label: entry.label });
+  applyStudioSnapshot(entry.snap);
+  showBanner(`Redo: ${entry.label}`);
+  return true;
 }
 
 function applyPreset(preset, { silent = false } = {}) {
@@ -883,7 +1101,10 @@ function applyPreset(preset, { silent = false } = {}) {
     pending3dPresetId = null;
   }
 
-  if (!silent) showBanner(`Loaded Patch: ${preset.name}`);
+  if (!silent) {
+    recordUndoStep(`Load Patch: ${preset.name}`);
+    showBanner(`Loaded Patch: ${preset.name}`);
+  }
 }
 
 function renderQuickPresetButtons() {
@@ -936,14 +1157,21 @@ function renderFactoryPresetList() {
 }
 
 let activeConfirmResolver = null;
+let activeConfirmHasInput = false;
+
 function requestPresetConfirm({ title = 'Confirm Action', message = 'Are you sure?', okLabel = 'Confirm', danger = false } = {}) {
   if (!dom.presetConfirmModal) return Promise.resolve(true);
   if (activeConfirmResolver) {
-    activeConfirmResolver(false);
+    activeConfirmResolver(activeConfirmHasInput ? null : false);
     activeConfirmResolver = null;
   }
+  activeConfirmHasInput = false;
   dom.presetConfirmTitle.textContent = title;
   dom.presetConfirmMsg.textContent = message;
+  if (dom.presetConfirmInput) {
+    dom.presetConfirmInput.value = '';
+    dom.presetConfirmInput.classList.add('hidden');
+  }
   dom.presetConfirmOkBtn.textContent = okLabel;
   dom.presetConfirmOkBtn.classList.toggle('btn-danger-off', Boolean(danger));
   dom.presetConfirmOkBtn.classList.toggle('btn-accent', !danger);
@@ -955,12 +1183,46 @@ function requestPresetConfirm({ title = 'Confirm Action', message = 'Are you sur
   });
 }
 
+function requestPresetPrompt({ title = 'Rename', message = 'Enter new name:', okLabel = 'Save', initialValue = '', placeholder = 'New name...' } = {}) {
+  if (!dom.presetConfirmModal || !dom.presetConfirmInput) return Promise.resolve(null);
+  if (activeConfirmResolver) {
+    activeConfirmResolver(activeConfirmHasInput ? null : false);
+    activeConfirmResolver = null;
+  }
+  activeConfirmHasInput = true;
+  dom.presetConfirmTitle.textContent = title;
+  dom.presetConfirmMsg.textContent = message;
+  dom.presetConfirmInput.value = String(initialValue || '');
+  dom.presetConfirmInput.placeholder = placeholder;
+  dom.presetConfirmInput.classList.remove('hidden');
+  dom.presetConfirmOkBtn.textContent = okLabel;
+  dom.presetConfirmOkBtn.classList.remove('btn-danger-off');
+  dom.presetConfirmOkBtn.classList.add('btn-accent');
+  dom.presetConfirmModal.classList.remove('hidden');
+  setTimeout(() => {
+    dom.presetConfirmInput.focus({ preventScroll: true });
+    dom.presetConfirmInput.select();
+  }, 0);
+
+  return new Promise((resolve) => {
+    activeConfirmResolver = resolve;
+  });
+}
+
 function resolvePresetConfirm(accepted) {
+  const wasInput = activeConfirmHasInput;
+  const typedValue = dom.presetConfirmInput ? dom.presetConfirmInput.value.trim() : '';
+  activeConfirmHasInput = false;
+  dom.presetConfirmInput?.classList.add('hidden');
   dom.presetConfirmModal?.classList.add('hidden');
   if (activeConfirmResolver) {
     const fn = activeConfirmResolver;
     activeConfirmResolver = null;
-    fn(Boolean(accepted));
+    if (wasInput) {
+      fn(accepted && typedValue ? typedValue : null);
+    } else {
+      fn(Boolean(accepted));
+    }
   }
 }
 
@@ -1039,6 +1301,25 @@ function renderUserPresetList() {
       showBanner(`Updated Patch: ${preset.name}`);
     });
 
+    const renBtn = document.createElement('button');
+    renBtn.type = 'button';
+    renBtn.className = 'btn btn-secondary btn-xs';
+    renBtn.title = 'Rename saved preset';
+    renBtn.textContent = 'Ren';
+    renBtn.addEventListener('click', async () => {
+      const nextName = await requestPresetPrompt({
+        title: 'Rename Preset',
+        message: `Enter a new name for "${preset.name}":`,
+        okLabel: 'Rename',
+        initialValue: preset.name
+      });
+      if (!nextName || nextName === preset.name) return;
+      presetStore.renameUserPreset(preset.id, nextName);
+      saveDesktopConfig();
+      renderUserPresetList();
+      showBanner(`Renamed Preset → ${nextName}`);
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-secondary btn-xs';
@@ -1062,17 +1343,120 @@ function renderUserPresetList() {
     row.appendChild(loadBtn);
     row.appendChild(defBtn);
     row.appendChild(keySel);
+    row.appendChild(renBtn);
     row.appendChild(updateBtn);
     row.appendChild(delBtn);
     dom.userPresetList.appendChild(row);
   }
 }
 
-async function handleImageFile(file) {
+function applyFaceRig(rig) {
+  if (!rig) return;
+  modulator.setLinksMap(rig.modLinks || {});
+  refreshModulationBadges();
+  recordUndoStep(`Load Motion Rig: ${rig.name}`);
+  const count = Object.keys(rig.modLinks || {}).length;
+  showBanner(`Applied Motion Rig "${rig.name}" (${count} link${count === 1 ? '' : 's'})`);
+}
+
+function renderFaceRigList() {
+  if (!dom.faceRigList) return;
+  if (dom.faceRigCountBadge) {
+    dom.faceRigCountBadge.textContent = String(faceRigStore.rigs.length);
+  }
+  dom.faceRigList.innerHTML = '';
+  if (faceRigStore.rigs.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'mono-hint';
+    empty.textContent = 'Configure links below, name your rig above, and click Save Links for 1-click recall.';
+    dom.faceRigList.appendChild(empty);
+    return;
+  }
+
+  for (const rig of faceRigStore.rigs) {
+    const row = document.createElement('div');
+    row.className = 'user-preset-row';
+    const linkCount = Object.keys(rig.modLinks || {}).length;
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'btn btn-secondary';
+    applyBtn.style.flex = '1';
+    applyBtn.style.textAlign = 'left';
+    applyBtn.textContent = `${rig.name} (${linkCount})`;
+    applyBtn.title = 'Click to apply all Face/Body motion links in this preset at once';
+    applyBtn.addEventListener('click', () => applyFaceRig(rig));
+
+    const renBtn = document.createElement('button');
+    renBtn.type = 'button';
+    renBtn.className = 'btn btn-secondary btn-xs';
+    renBtn.title = 'Rename motion link preset';
+    renBtn.textContent = 'Ren';
+    renBtn.addEventListener('click', async () => {
+      const nextName = await requestPresetPrompt({
+        title: 'Rename Motion Rig',
+        message: `Enter a new name for "${rig.name}":`,
+        okLabel: 'Rename',
+        initialValue: rig.name
+      });
+      if (!nextName || nextName === rig.name) return;
+      faceRigStore.renameRig(rig.id, nextName);
+      saveDesktopConfig();
+      renderFaceRigList();
+      showBanner(`Renamed Motion Rig → ${nextName}`);
+    });
+
+    const updBtn = document.createElement('button');
+    updBtn.type = 'button';
+    updBtn.className = 'btn btn-secondary btn-xs';
+    updBtn.title = 'Overwrite this rig with currently configured Face/Body links';
+    updBtn.textContent = 'Update';
+    updBtn.addEventListener('click', async () => {
+      const ok = await requestPresetConfirm({
+        title: 'Update Motion Rig',
+        message: `Overwrite "${rig.name}" with current Face/Body links?`,
+        okLabel: 'Overwrite',
+        danger: false
+      });
+      if (!ok) return;
+      faceRigStore.saveRig(rig.name, modulator.exportLinksMap());
+      saveDesktopConfig();
+      renderFaceRigList();
+      showBanner(`Updated Motion Rig: ${rig.name}`);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-secondary btn-xs';
+    delBtn.textContent = 'Del';
+    delBtn.addEventListener('click', async () => {
+      const ok = await requestPresetConfirm({
+        title: 'Delete Motion Rig',
+        message: `Delete motion link preset "${rig.name}"?`,
+        okLabel: 'Delete',
+        danger: true
+      });
+      if (!ok) return;
+      faceRigStore.deleteRig(rig.id);
+      saveDesktopConfig();
+      renderFaceRigList();
+      showBanner(`Deleted Motion Rig: ${rig.name}`);
+    });
+
+    row.appendChild(applyBtn);
+    row.appendChild(renBtn);
+    row.appendChild(updBtn);
+    row.appendChild(delBtn);
+    dom.faceRigList.appendChild(row);
+  }
+}
+
+async function handleImageFile(file, { skipPersist = false, silent = false } = {}) {
   if (!file) return;
   try {
     const decoded = await decodeImageFileToRgba(file, 300);
     state.uploadedImage = decoded;
+    if (!skipPersist) savePersistedMedia('active_image_file', file);
     // Ensure custom target option exists in dropdown
     if (!dom.targetSelect.querySelector('option[value="__uploaded__"]')) {
       const opt = document.createElement('option');
@@ -1087,9 +1471,10 @@ async function handleImageFile(file) {
     dom.uploadedImageBadge.textContent = `Loaded: ${decoded.name} (${decoded.width}x${decoded.height})`;
     rebuildTargetGeometry();
     redrawGraticule();
-    showBanner(`Image Vectorized: ${decoded.name}`);
+    scheduleLastSessionSave();
+    if (!silent) showBanner(`Image Vectorized: ${decoded.name}`);
   } catch (err) {
-    showBanner(err?.message || 'Image decode failed');
+    if (!silent) showBanner(err?.message || 'Image decode failed');
   }
 }
 
@@ -1489,6 +1874,7 @@ function buildSliderMetadata() {
             commitNumValue(res.value, { reformatBox: false });
           } else if (e.key === 'Enter') {
             commitNumValue(numEl.value, { reformatBox: true });
+            recordUndoStep(`${label}`);
             numEl.blur();
           }
         });
@@ -1498,12 +1884,14 @@ function buildSliderMetadata() {
             numEl.value = formatParamBoxValue(state[key], bounds);
           } else {
             commitNumValue(parsed, { reformatBox: true });
+            recordUndoStep(`${label}`);
           }
         });
         numEl.addEventListener('dblclick', (e) => {
           e.stopPropagation();
           const defVal = DEFAULT_STATE[key] !== undefined ? DEFAULT_STATE[key] : Number(el.defaultValue || el.min || 0);
           commitNumValue(defVal, { reformatBox: true });
+          recordUndoStep(`Reset ${label}`);
           showBanner(`Reset ${label} → ${formatParamBoxValue(defVal, bounds)}`);
         });
 
@@ -1526,104 +1914,146 @@ function buildSliderMetadata() {
       modStripEl = document.createElement('div');
       modStripEl.className = 'param-mod-controls hidden';
 
-      const impDial = document.createElement('label');
-      impDial.className = 'param-mod-dial';
-      impDial.title = 'Impact on this parameter (drag small e.g. +10% for subtle movement even on huge body motion; double-click to reset)';
-      const impLbl = document.createElement('span');
-      impLbl.textContent = 'Imp';
-      impactSliderEl = document.createElement('input');
-      impactSliderEl.type = 'range';
-      impactSliderEl.min = '-1.5';
-      impactSliderEl.max = '1.5';
-      impactSliderEl.step = '0.02';
-      impactSliderEl.value = '0.75';
-      impactSliderEl.ariaLabel = `${label} Impact`;
-      impactValEl = document.createElement('output');
-      impactValEl.textContent = '+75%';
-      impactSliderEl.addEventListener('input', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.amount = Number(impactSliderEl.value);
-        impactValEl.textContent = `${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}%`;
-        modulator.persist();
-        refreshModulationBadges();
-      });
-      impactSliderEl.addEventListener('dblclick', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.amount = 0.75;
-        modulator.persist();
-        refreshModulationBadges();
-      });
-      impDial.appendChild(impLbl);
-      impDial.appendChild(impactSliderEl);
-      impDial.appendChild(impactValEl);
+      const createModDial = ({ labelText, title, min, max, sliderStep, defaultVal, minDecimals = 2, readVal, writeVal, ariaLabel }) => {
+        const dial = document.createElement('label');
+        dial.className = 'param-mod-dial';
+        dial.title = `${title} (4 decimals; type or highlight digit + ↑/↓; double-click to reset)`;
+        const lbl = document.createElement('span');
+        lbl.textContent = labelText;
+        const rangeEl = document.createElement('input');
+        rangeEl.type = 'range';
+        rangeEl.min = String(min);
+        rangeEl.max = String(max);
+        rangeEl.step = String(sliderStep);
+        rangeEl.value = String(defaultVal);
+        rangeEl.ariaLabel = ariaLabel;
 
-      const sensDial = document.createElement('label');
-      sensDial.className = 'param-mod-dial';
-      sensDial.title = 'Motion Sensitivity (<1x = fine control over huge motions; >1x = fast micro-trigger; double-click to reset)';
-      const sensLbl = document.createElement('span');
-      sensLbl.textContent = 'Sens';
-      sensSliderEl = document.createElement('input');
-      sensSliderEl.type = 'range';
-      sensSliderEl.min = '0.1';
-      sensSliderEl.max = '4.0';
-      sensSliderEl.step = '0.05';
-      sensSliderEl.value = '1.0';
-      sensSliderEl.ariaLabel = `${label} Sensitivity`;
-      sensValEl = document.createElement('output');
-      sensValEl.textContent = '1.00x';
-      sensSliderEl.addEventListener('input', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.sensitivity = Number(sensSliderEl.value);
-        sensValEl.textContent = `${cfg.sensitivity.toFixed(2)}x`;
-        modulator.persist();
-        refreshModulationBadges();
-      });
-      sensSliderEl.addEventListener('dblclick', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.sensitivity = 1.0;
-        modulator.persist();
-        refreshModulationBadges();
-      });
-      sensDial.appendChild(sensLbl);
-      sensDial.appendChild(sensSliderEl);
-      sensDial.appendChild(sensValEl);
+        const numBox = document.createElement('input');
+        numBox.type = 'text';
+        numBox.inputMode = 'decimal';
+        numBox.className = 'param-mod-num param-num-input';
+        numBox.ariaLabel = `${ariaLabel} Exact`;
+        numBox.value = formatParamBoxValue(defaultVal, { minDecimals });
 
-      const smoothDial = document.createElement('label');
-      smoothDial.className = 'param-mod-dial';
-      smoothDial.title = 'Signal Noise Smoothing (0% = instant raw; higher = smooth jitter removal; double-click to reset 25%)';
-      const smoothLbl = document.createElement('span');
-      smoothLbl.textContent = 'Smth';
-      smoothSliderEl = document.createElement('input');
-      smoothSliderEl.type = 'range';
-      smoothSliderEl.min = '0';
-      smoothSliderEl.max = '0.95';
-      smoothSliderEl.step = '0.05';
-      smoothSliderEl.value = '0.25';
-      smoothSliderEl.ariaLabel = `${label} Smoothing`;
-      smoothValEl = document.createElement('output');
-      smoothValEl.textContent = '25%';
-      smoothSliderEl.addEventListener('input', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.smooth = Number(smoothSliderEl.value);
-        smoothValEl.textContent = `${Math.round(cfg.smooth * 100)}%`;
-        modulator.persist();
-        refreshModulationBadges();
+        const commitDialVal = (rawVal, { reformatBox = false } = {}) => {
+          const cfg = modulator.getLink(key);
+          if (!cfg) return;
+          const clean = clampParamDecimals(rawVal, { min, max, integer: false });
+          if (clean === null) return;
+          writeVal(cfg, clean);
+          setSliderDomPrecision(rangeEl, clean, { integer: false });
+          if (reformatBox) numBox.value = formatParamBoxValue(clean, { minDecimals });
+          modulator.persist();
+          refreshModulationBadges();
+        };
+
+        rangeEl.addEventListener('input', () => {
+          const cfg = modulator.getLink(key);
+          if (!cfg) return;
+          const v = Number(rangeEl.value);
+          writeVal(cfg, v);
+          if (document.activeElement !== numBox) numBox.value = formatParamBoxValue(v, { minDecimals });
+          modulator.persist();
+          refreshModulationBadges();
+        });
+        rangeEl.addEventListener('dblclick', () => {
+          commitDialVal(defaultVal, { reformatBox: true });
+          recordUndoStep(`Reset ${label} ${labelText}`);
+        });
+        numBox.addEventListener('input', () => {
+          const txt = numBox.value.trim();
+          if (txt === '' || txt === '-' || txt === '.' || txt === '-.') return;
+          if (/^-?\d*(\.\d{0,4})?$/.test(txt)) commitDialVal(txt, { reformatBox: false });
+        });
+        numBox.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const res = stepNumericInputText(
+              numBox.value,
+              numBox.selectionStart ?? numBox.value.length,
+              numBox.selectionEnd ?? numBox.value.length,
+              e.key === 'ArrowUp' ? +1 : -1,
+              { min, max, integer: false, shift: e.shiftKey, fallbackStep: Math.min(0.01, sliderStep || 0.01) }
+            );
+            if (!res) return;
+            numBox.value = res.text;
+            numBox.setSelectionRange(res.selStart, res.selEnd);
+            commitDialVal(res.value, { reformatBox: false });
+          } else if (e.key === 'Enter') {
+            commitDialVal(numBox.value, { reformatBox: true });
+            recordUndoStep(`${label} ${labelText}`);
+            numBox.blur();
+          }
+        });
+        numBox.addEventListener('blur', () => {
+          const cfg = modulator.getLink(key);
+          const parsed = clampParamDecimals(numBox.value, { min, max, integer: false });
+          if (parsed === null) {
+            numBox.value = formatParamBoxValue(cfg ? readVal(cfg) : defaultVal, { minDecimals });
+          } else {
+            commitDialVal(parsed, { reformatBox: true });
+            recordUndoStep(`${label} ${labelText}`);
+          }
+        });
+        numBox.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          commitDialVal(defaultVal, { reformatBox: true });
+          recordUndoStep(`Reset ${label} ${labelText}`);
+        });
+
+        dial.appendChild(lbl);
+        dial.appendChild(rangeEl);
+        dial.appendChild(numBox);
+        return { dial, rangeEl, numEl: numBox };
+      };
+
+      const impCtl = createModDial({
+        labelText: 'Imp',
+        title: 'Impact on this parameter (drag small e.g. 0.10 for subtle movement)',
+        min: -1.5,
+        max: 1.5,
+        sliderStep: 0.01,
+        defaultVal: 0.75,
+        readVal: (c) => c.amount ?? 0.75,
+        writeVal: (c, v) => {
+          c.amount = v;
+        },
+        ariaLabel: `${label} Impact`
       });
-      smoothSliderEl.addEventListener('dblclick', () => {
-        const cfg = modulator.getLink(key);
-        if (!cfg) return;
-        cfg.smooth = 0.25;
-        modulator.persist();
-        refreshModulationBadges();
+      impactSliderEl = impCtl.rangeEl;
+      impactValEl = impCtl.numEl;
+
+      const sensCtl = createModDial({
+        labelText: 'Sens',
+        title: 'Motion Sensitivity (<1 = fine control over huge motions; >1 = fast micro-trigger)',
+        min: 0.1,
+        max: 4.0,
+        sliderStep: 0.01,
+        defaultVal: 1.0,
+        readVal: (c) => c.sensitivity ?? 1.0,
+        writeVal: (c, v) => {
+          c.sensitivity = v;
+        },
+        ariaLabel: `${label} Sensitivity`
       });
-      smoothDial.appendChild(smoothLbl);
-      smoothDial.appendChild(smoothSliderEl);
-      smoothDial.appendChild(smoothValEl);
+      sensSliderEl = sensCtl.rangeEl;
+      sensValEl = sensCtl.numEl;
+
+      const smoothCtl = createModDial({
+        labelText: 'Smth',
+        title: 'Signal Noise Smoothing (0 = instant raw; higher = smooth jitter removal)',
+        min: 0,
+        max: 0.95,
+        sliderStep: 0.01,
+        defaultVal: 0.25,
+        readVal: (c) => c.smooth ?? 0.25,
+        writeVal: (c, v) => {
+          c.smooth = v;
+        },
+        ariaLabel: `${label} Smoothing`
+      });
+      smoothSliderEl = smoothCtl.rangeEl;
+      smoothValEl = smoothCtl.numEl;
 
       modToggleBtn = document.createElement('button');
       modToggleBtn.type = 'button';
@@ -1635,11 +2065,12 @@ function buildSliderMetadata() {
         if (!cfg) return;
         modulator.setLinkEnabled(key, cfg.enabled === false);
         refreshModulationBadges();
+        recordUndoStep(`Toggle ${label} Link`);
       });
 
-      modStripEl.appendChild(impDial);
-      modStripEl.appendChild(sensDial);
-      modStripEl.appendChild(smoothDial);
+      modStripEl.appendChild(impCtl.dial);
+      modStripEl.appendChild(sensCtl.dial);
+      modStripEl.appendChild(smoothCtl.dial);
       modStripEl.appendChild(modToggleBtn);
       rowEl.appendChild(modStripEl);
       applyZeroTicks(document);
@@ -1702,9 +2133,9 @@ function populateChannelFilterBar() {
 function formatTrackingSignalValue(ch, val) {
   if (ch?.bipolar) {
     const signed = (val - 0.5) * 2.0;
-    return `${signed >= 0 ? '+' : ''}${signed.toFixed(2)}`;
+    return fmtSignedDec(signed, 2);
   }
-  return val.toFixed(2);
+  return fmtDec(val, 2);
 }
 
 const channelSectionMap = new Map(); // catId -> sectionEl
@@ -1856,22 +2287,22 @@ function refreshModulationBadges() {
         const sens = Number(link.sensitivity ?? 1.0);
         const smth = Number(link.smooth ?? 0.25);
         if (meta.impactSliderEl && Number(meta.impactSliderEl.value) !== amt) {
-          meta.impactSliderEl.value = String(amt);
+          setSliderDomPrecision(meta.impactSliderEl, amt, { integer: false });
         }
-        if (meta.impactValEl) {
-          meta.impactValEl.textContent = `${amt >= 0 ? '+' : ''}${Math.round(amt * 100)}%`;
+        if (meta.impactValEl && document.activeElement !== meta.impactValEl) {
+          meta.impactValEl.value = formatParamBoxValue(amt, { minDecimals: 2 });
         }
         if (meta.sensSliderEl && Number(meta.sensSliderEl.value) !== sens) {
-          meta.sensSliderEl.value = String(sens);
+          setSliderDomPrecision(meta.sensSliderEl, sens, { integer: false });
         }
-        if (meta.sensValEl) {
-          meta.sensValEl.textContent = `${sens.toFixed(2)}x`;
+        if (meta.sensValEl && document.activeElement !== meta.sensValEl) {
+          meta.sensValEl.value = formatParamBoxValue(sens, { minDecimals: 2 });
         }
         if (meta.smoothSliderEl && Number(meta.smoothSliderEl.value) !== smth) {
-          meta.smoothSliderEl.value = String(smth);
+          setSliderDomPrecision(meta.smoothSliderEl, smth, { integer: false });
         }
-        if (meta.smoothValEl) {
-          meta.smoothValEl.textContent = `${Math.round(smth * 100)}%`;
+        if (meta.smoothValEl && document.activeElement !== meta.smoothValEl) {
+          meta.smoothValEl.value = formatParamBoxValue(smth, { minDecimals: 2 });
         }
         if (meta.modToggleBtn) {
           meta.modToggleBtn.textContent = isActive ? 'ON' : 'OFF';
@@ -1940,7 +2371,7 @@ function refreshModulationBadges() {
     const topRow = document.createElement('div');
     topRow.className = 'active-link-top';
     const text = document.createElement('span');
-    text.textContent = `${ch ? ch.label : cfg.channelId} → ${meta ? meta.label : paramKey} (${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}% · ${sensVal.toFixed(2)}x)`;
+    text.textContent = `${ch ? ch.label : cfg.channelId} → ${meta ? meta.label : paramKey} (${fmtSignedDec(cfg.amount)} · ${fmtDec(sensVal)}x)`;
 
     const actions = document.createElement('div');
     actions.className = 'row-actions';
@@ -1952,6 +2383,7 @@ function refreshModulationBadges() {
     toggleBtn.addEventListener('click', () => {
       modulator.setLinkEnabled(paramKey, !isEnabled);
       refreshModulationBadges();
+      recordUndoStep(`Toggle ${meta ? meta.label : paramKey} Link`);
     });
 
     const del = document.createElement('button');
@@ -1961,6 +2393,7 @@ function refreshModulationBadges() {
     del.addEventListener('click', () => {
       modulator.clearLink(paramKey);
       refreshModulationBadges();
+      recordUndoStep(`Unlink ${meta ? meta.label : paramKey}`);
     });
     actions.appendChild(toggleBtn);
     actions.appendChild(del);
@@ -2099,12 +2532,12 @@ function openSliderContextMenu({ mode, paramKey = '', channelId = '', x = 120, y
     dom.ctxUnlinkBtn.classList.toggle('hidden', !existing);
   }
   const dVal = Number(dom.ctxDepthSlider.value);
-  dom.ctxDepthVal.textContent = `${dVal >= 0 ? '+' : ''}${dVal.toFixed(2)}`;
+  dom.ctxDepthVal.textContent = fmtSignedDec(dVal);
   if (dom.ctxSensitivitySlider && dom.ctxSensitivityVal) {
-    dom.ctxSensitivityVal.textContent = `${Number(dom.ctxSensitivitySlider.value).toFixed(2)}x`;
+    dom.ctxSensitivityVal.textContent = `${fmtDec(dom.ctxSensitivitySlider.value)}x`;
   }
   if (dom.ctxSmoothSlider && dom.ctxSmoothVal) {
-    dom.ctxSmoothVal.textContent = `${Math.round(Number(dom.ctxSmoothSlider.value) * 100)}%`;
+    dom.ctxSmoothVal.textContent = fmtPctDec(dom.ctxSmoothSlider.value);
   }
 
   populateContextTargetOptions();
@@ -2224,6 +2657,7 @@ function randomizeGnarly() {
   attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   rebuildTargetGeometry();
+  recordUndoStep('Randomize Gnarly');
   showBanner('Gnarly Distortion Patch Randomized');
 }
 
@@ -2395,6 +2829,7 @@ function zeroAllDistortions() {
   state.lfo2Amount = 0.0;
   attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
+  recordUndoStep('Zero Distortions');
   showBanner('Zeroed all distortions & motion');
 }
 
@@ -2419,9 +2854,8 @@ function initUI() {
   const panes = Array.from(document.querySelectorAll('.tab-pane'));
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
-      const name = tab.dataset.tab;
-      tabs.forEach((t) => t.classList.toggle('active', t === tab));
-      panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
+      setActiveTabName(tab.dataset.tab);
+      scheduleLastSessionSave();
     });
   }
 
@@ -2452,6 +2886,7 @@ function initUI() {
       syncAudioEngineFromState(state);
       if (needsRebuild) rebuildTargetGeometry();
       if (needsGrid) redrawGraticule();
+      recordUndoStep(`Reset ${meta ? meta.label : key}`);
       showBanner(`Reset ${meta ? meta.label : key} → ${fmt(defVal)}`);
     });
   }
@@ -2988,6 +3423,15 @@ function initUI() {
 
   dom.presetConfirmCancelBtn?.addEventListener('click', () => resolvePresetConfirm(false));
   dom.presetConfirmOkBtn?.addEventListener('click', () => resolvePresetConfirm(true));
+  dom.presetConfirmInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      resolvePresetConfirm(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      resolvePresetConfirm(false);
+    }
+  });
   dom.presetConfirmModal?.addEventListener('click', (e) => {
     if (e.target === dom.presetConfirmModal) resolvePresetConfirm(false);
   });
@@ -3176,9 +3620,10 @@ function initUI() {
     if (!spec || !bounds || !meta) return;
     let mapped = bounds.min + normValue * (bounds.max - bounds.min);
     if (bounds.integer) mapped = Math.round(mapped);
-    else mapped = Number(mapped.toFixed(3));
+    else mapped = Number(mapped.toFixed(4));
     state[paramKey] = mapped;
-    if (meta.el) meta.el.value = String(mapped);
+    if (meta.el) setSliderDomPrecision(meta.el, mapped, bounds);
+    if (meta.numEl && document.activeElement !== meta.numEl) meta.numEl.value = formatParamBoxValue(mapped, bounds);
     const out = document.getElementById(spec[1]);
     if (out) out.textContent = spec[3](mapped);
     syncAudioEngineFromState(state);
@@ -3261,10 +3706,49 @@ function initUI() {
     }
   });
 
-  // Top-row number hotkeys 1..5 to flip factory/user patches
+  // Record undo checkpoints + auto-save session whenever any slider, select, checkbox, or color picker changes
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'SELECT')) return;
+    scheduleLastSessionSave();
+  });
+  document.addEventListener('change', (e) => {
+    scheduleLastSessionSave();
+    const t = e.target;
+    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'SELECT')) return;
+    if (t.classList?.contains('param-num-input') || ['text', 'search', 'file'].includes((t.type || '').toLowerCase())) return;
+    const rowLabel = t.closest('.slider-row')?.querySelector('.slider-head span')?.textContent?.trim() || t.ariaLabel || t.id || 'Parameter';
+    recordUndoStep(rowLabel);
+  });
+  window.addEventListener('beforeunload', () => saveLastSessionNow({ syncDisk: true }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveLastSessionNow({ syncDisk: false });
+  });
+
+  // Global keyboard shortcuts: Ctrl/Cmd+Z Undo, Ctrl/Cmd+Y or Ctrl+Shift+Z Redo, plus 1-9/0 patch hotkeys
   window.addEventListener('keydown', (e) => {
-    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
-      const type = (document.activeElement.type || '').toLowerCase();
+    const activeEl = document.activeElement;
+    const isPlainTextInput =
+      activeEl &&
+      ((activeEl.tagName === 'TEXTAREA') ||
+        (activeEl.tagName === 'INPUT' &&
+          ['text', 'search', 'password'].includes((activeEl.type || '').toLowerCase()) &&
+          !activeEl.classList.contains('param-num-input')));
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') {
+        if (isPlainTextInput) return;
+        e.preventDefault();
+        if (activeEl?.classList?.contains('param-num-input')) activeEl.blur();
+        if (k === 'y' || e.shiftKey) performRedo();
+        else performUndo();
+        return;
+      }
+    }
+
+    if (activeEl && ['INPUT', 'TEXTAREA'].includes(activeEl.tagName)) {
+      const type = (activeEl.type || '').toLowerCase();
       if (['text', 'search'].includes(type)) return;
     }
     const match = /^Digit([0-9])$/.exec(e.code);
@@ -3538,8 +4022,43 @@ function initUI() {
   dom.clearAllLinksBtn.addEventListener('click', () => {
     modulator.clearAll();
     refreshModulationBadges();
+    recordUndoStep('Clear All Links');
     showBanner('Cleared all Face/Body parameter links');
   });
+
+  if (dom.saveFaceRigBtn && dom.faceRigNameInput) {
+    const saveCurrentFaceRig = async () => {
+      const links = modulator.exportLinksMap();
+      if (Object.keys(links).length === 0) {
+        showBanner('Configure at least one Face/Body slider link before saving a rig.');
+        return;
+      }
+      const name = dom.faceRigNameInput.value.trim();
+      if (!name) return;
+      const exists = faceRigStore.rigs.some((r) => r.name.toLowerCase() === name.toLowerCase());
+      if (exists) {
+        const ok = await requestPresetConfirm({
+          title: 'Overwrite Motion Rig',
+          message: `A motion link preset named "${name}" already exists. Overwrite it?`,
+          okLabel: 'Overwrite',
+          danger: false
+        });
+        if (!ok) return;
+      }
+      faceRigStore.saveRig(name, links);
+      saveDesktopConfig();
+      dom.faceRigNameInput.value = '';
+      renderFaceRigList();
+      showBanner(`Saved Motion Rig: ${name} (${Object.keys(links).length} link${Object.keys(links).length === 1 ? '' : 's'})`);
+    };
+    dom.saveFaceRigBtn.addEventListener('click', saveCurrentFaceRig);
+    dom.faceRigNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveCurrentFaceRig();
+      }
+    });
+  }
 
   const setCameraRecUi = (active) => {
     dom.faceTabRecDot?.classList.toggle('hidden', !active);
@@ -3679,11 +4198,11 @@ function initUI() {
   }
   dom.ctxDepthSlider.addEventListener('input', () => {
     const d = Number(dom.ctxDepthSlider.value);
-    dom.ctxDepthVal.textContent = `${d >= 0 ? '+' : ''}${d.toFixed(2)}`;
+    dom.ctxDepthVal.textContent = fmtSignedDec(d);
   });
   if (dom.ctxSensitivitySlider && dom.ctxSensitivityVal) {
     dom.ctxSensitivitySlider.addEventListener('input', () => {
-      dom.ctxSensitivityVal.textContent = `${Number(dom.ctxSensitivitySlider.value).toFixed(2)}x`;
+      dom.ctxSensitivityVal.textContent = `${fmtDec(dom.ctxSensitivitySlider.value)}x`;
     });
     dom.ctxSensitivitySlider.addEventListener('dblclick', () => {
       dom.ctxSensitivitySlider.value = '1';
@@ -3692,7 +4211,7 @@ function initUI() {
   }
   if (dom.ctxSmoothSlider && dom.ctxSmoothVal) {
     dom.ctxSmoothSlider.addEventListener('input', () => {
-      dom.ctxSmoothVal.textContent = `${Math.round(Number(dom.ctxSmoothSlider.value) * 100)}%`;
+      dom.ctxSmoothVal.textContent = fmtPctDec(dom.ctxSmoothSlider.value);
     });
     dom.ctxSmoothSlider.addEventListener('dblclick', () => {
       dom.ctxSmoothSlider.value = '0.25';
@@ -3704,8 +4223,10 @@ function initUI() {
     if (!contextTarget) return;
     const chosenVal = dom.ctxTargetSelect.value;
     if (!chosenVal) return;
-    const amount = Number(dom.ctxDepthSlider.value) || 0.75;
-    const sensitivity = dom.ctxSensitivitySlider ? Number(dom.ctxSensitivitySlider.value) || 1.0 : 1.0;
+    const rawAmt = Number(dom.ctxDepthSlider.value);
+    const amount = Number.isFinite(rawAmt) ? rawAmt : 0.75;
+    const rawSens = dom.ctxSensitivitySlider ? Number(dom.ctxSensitivitySlider.value) : 1.0;
+    const sensitivity = Number.isFinite(rawSens) && rawSens > 0 ? rawSens : 1.0;
     const smooth = dom.ctxSmoothSlider ? Number(dom.ctxSmoothSlider.value) : 0.25;
     const invert = dom.ctxInvertToggle.checked;
 
@@ -3713,14 +4234,15 @@ function initUI() {
       modulator.assignLink(contextTarget.paramKey, chosenVal, { amount, sensitivity, smooth, invert });
       const ch = resolveTrackingChannel(chosenVal);
       const meta = sliderMetaMap.get(contextTarget.paramKey);
-      showBanner(`Linked ${ch ? ch.label : chosenVal} → ${meta ? meta.label : contextTarget.paramKey} (${sensitivity.toFixed(2)}x)`);
+      showBanner(`Linked ${ch ? ch.label : chosenVal} → ${meta ? meta.label : contextTarget.paramKey} (${fmtDec(sensitivity)}x)`);
     } else {
       modulator.assignLink(chosenVal, contextTarget.channelId, { amount, sensitivity, smooth, invert });
       const ch = resolveTrackingChannel(contextTarget.channelId);
       const meta = sliderMetaMap.get(chosenVal);
-      showBanner(`Linked ${ch ? ch.label : contextTarget.channelId} → ${meta ? meta.label : chosenVal} (${sensitivity.toFixed(2)}x)`);
+      showBanner(`Linked ${ch ? ch.label : contextTarget.channelId} → ${meta ? meta.label : chosenVal} (${fmtDec(sensitivity)}x)`);
     }
     refreshModulationBadges();
+    recordUndoStep('Assign Motion Link');
     closeSliderContextMenu();
   };
 
@@ -3735,6 +4257,7 @@ function initUI() {
       if (targetParam) modulator.clearLink(targetParam);
     }
     refreshModulationBadges();
+    recordUndoStep('Remove Motion Link');
     closeSliderContextMenu();
     showBanner('Parameter link removed');
   });
@@ -3770,20 +4293,26 @@ function initUI() {
   attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
   renderUserPresetList();
+  renderFaceRigList();
   rebuildTargetGeometry();
 
-  // Apply user's chosen startup default preset if configured
-  const startupPreset = presetStore.resolveDefaultPreset();
-  if (startupPreset) {
-    applyPreset(startupPreset, { silent: true });
+  // Restore last saved session if present; otherwise apply user's starred startup default preset
+  const localSession = loadLocalLastSession();
+  const hadLocalSession = Boolean(localSession);
+  if (hadLocalSession) {
+    applyLastSession(localSession);
+  } else {
+    const startupPreset = presetStore.resolveDefaultPreset();
+    if (startupPreset) applyPreset(startupPreset, { silent: true });
   }
+  resetUndoHistory();
 
   // Hydrate persistent desktop config from disk (survives port/cache changes across .bat launches)
   if (window.crtDesktop?.loadConfig) {
     window.crtDesktop.loadConfig().then((cfg) => {
       desktopHydrated = true;
       if (!cfg || typeof cfg !== 'object') {
-        if (presetStore.userPresets.length > 0 || presetStore.getDefaultPresetId()) {
+        if (presetStore.userPresets.length > 0 || faceRigStore.rigs.length > 0 || presetStore.getDefaultPresetId() || hadLocalSession) {
           saveDesktopConfig();
         }
         return;
@@ -3799,12 +4328,23 @@ function initUI() {
         }
         if (added) presetStore.persist();
       }
+      if (Array.isArray(cfg.faceRigs) && cfg.faceRigs.length > 0) {
+        const existingRigs = new Set(faceRigStore.rigs.map((r) => r.name.toLowerCase()));
+        let addedRigs = false;
+        for (const r of cfg.faceRigs) {
+          if (r && r.name && !existingRigs.has(r.name.toLowerCase())) {
+            faceRigStore.rigs.push(r);
+            addedRigs = true;
+          }
+        }
+        if (addedRigs) faceRigStore.persist();
+      }
       if (cfg.midiMappings && typeof cfg.midiMappings === 'object' && Object.keys(midi.mappings).length === 0) {
         midi.mappings = cfg.midiMappings;
         midi.persist();
         refreshMidiUi(midi.getStatusSummary());
       }
-      if (cfg.modLinks && typeof cfg.modLinks === 'object' && Object.keys(modulator.links).length === 0) {
+      if (cfg.modLinks && typeof cfg.modLinks === 'object' && Object.keys(modulator.links).length === 0 && !cfg.lastSession) {
         modulator.setLinksMap(cfg.modLinks);
         refreshModulationBadges();
       }
@@ -3813,10 +4353,19 @@ function initUI() {
       }
       renderFactoryPresetList();
       renderUserPresetList();
-      const diskStartup = presetStore.resolveDefaultPreset();
-      if (diskStartup && state.activePresetId !== diskStartup.id) {
-        applyPreset(diskStartup, { silent: true });
+      renderFaceRigList();
+
+      const diskSession = cfg.lastSession && typeof cfg.lastSession === 'object' && cfg.lastSession.state ? cfg.lastSession : null;
+      if (diskSession && (!localSession || (diskSession.savedAt || 0) >= (localSession.savedAt || 0))) {
+        applyLastSession(diskSession);
+        try { window.localStorage?.setItem(LAST_SESSION_KEY, JSON.stringify(diskSession)); } catch {}
+      } else if (!localSession && !diskSession) {
+        const diskStartup = presetStore.resolveDefaultPreset();
+        if (diskStartup && state.activePresetId !== diskStartup.id) {
+          applyPreset(diskStartup, { silent: true });
+        }
       }
+      if (undoStack.length === 0) resetUndoHistory();
     }).catch(() => {});
   }
 
@@ -3824,16 +4373,25 @@ function initUI() {
   loadPersistedAudioFile().then(async (saved) => {
     if (saved && saved.file) {
       audioEngine.setStoredFile(saved.file, saved.name);
-      await switchAudioSource('file', { file: saved.file, autoplay: false });
-      showBanner(`Track Ready (Paused): ${saved.name}`);
+      if (state.audioSource === 'file' || !hadLocalSession) {
+        await switchAudioSource('file', { file: saved.file, autoplay: false });
+        showBanner(`Track Ready (Paused): ${saved.name}`);
+      } else if (dom.audioFileName) {
+        dom.audioFileName.textContent = `${saved.name} (Paused · Click Play)`;
+      }
     }
   });
-  // Also pre-load last uploaded 3D .OBJ/.GLB asset if active or saved in IndexedDB
+  // Also pre-load last uploaded 3D .OBJ/.GLB or custom image asset if active when closed
   loadPersistedMedia('active_3d_file').then(async (saved3d) => {
     if (saved3d && saved3d.file && (state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__')) {
       await handleObjFile(saved3d.file, { silent: true, skipPersist: true, skipLibrarySave: true });
     }
     await refresh3dLibraryUi();
+  });
+  loadPersistedMedia('active_image_file').then(async (savedImg) => {
+    if (savedImg && savedImg.file && state.targetId === '__uploaded__' && !state.uploadedImage) {
+      await handleImageFile(savedImg.file, { skipPersist: true, silent: true });
+    }
   });
 }
 

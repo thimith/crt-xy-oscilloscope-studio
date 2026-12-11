@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FACTORY_PRESETS, ScopePresetStore } from '../public/presets.js';
+import { FACTORY_PRESETS, ScopePresetStore, FaceRigStore } from '../public/presets.js';
 
 function createMockStorage() {
   const map = new Map();
@@ -41,7 +41,33 @@ test('ScopePresetStore manages factory presets, custom patches, hotkeys, and JSO
   assert.equal(reloaded.getDefaultPresetId(), saved.id);
   assert.equal(reloaded.resolveDefaultPreset()?.name, 'Acid Shred');
 
+  const renamed = reloaded.renameUserPreset(saved.id, 'Acid Shred v2');
+  assert.equal(renamed?.name, 'Acid Shred v2');
+  assert.equal(reloaded.getById(saved.id)?.name, 'Acid Shred v2');
+
   assert.equal(reloaded.deleteUserPreset(saved.id), true);
   assert.equal(reloaded.getDefaultPresetId(), '');
   assert.equal(reloaded.getByHotkey('0'), null);
+});
+
+test('FaceRigStore saves, renames, reloads, and deletes motion link presets', () => {
+  const storage = createMockStorage();
+  const rigs = new FaceRigStore(storage);
+  const rig = rigs.saveRig('Head Shred Rig', {
+    audioWarp: { channelId: 'headYaw', amount: 0.5, sensitivity: 1.25, smooth: 0.25, enabled: true },
+    fmShred: { channelId: 'mouthOpen', amount: 0.85, sensitivity: 1.0, smooth: 0.15, enabled: true }
+  });
+  assert.ok(rig.id.startsWith('rig-'));
+  assert.equal(rigs.rigs.length, 1);
+
+  const renamed = rigs.renameRig(rig.id, 'Eyebrow Shred v2');
+  assert.equal(renamed?.name, 'Eyebrow Shred v2');
+
+  const reloaded = new FaceRigStore(storage);
+  assert.equal(reloaded.rigs.length, 1);
+  assert.equal(reloaded.rigs[0].name, 'Eyebrow Shred v2');
+  assert.equal(reloaded.rigs[0].modLinks.audioWarp.channelId, 'headYaw');
+
+  assert.equal(reloaded.deleteRig(rig.id), true);
+  assert.equal(reloaded.rigs.length, 0);
 });

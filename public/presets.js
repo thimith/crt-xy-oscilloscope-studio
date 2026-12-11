@@ -384,6 +384,16 @@ export class ScopePresetStore {
     return false;
   }
 
+  renameUserPreset(id, nextName) {
+    const clean = String(nextName || '').trim();
+    if (!clean) return null;
+    const target = this.userPresets.find((p) => p.id === id);
+    if (!target) return null;
+    target.name = clean;
+    this.persist();
+    return target;
+  }
+
   getDefaultPresetId() {
     if (!this.storage) return '';
     try {
@@ -457,5 +467,78 @@ export class ScopePresetStore {
     // Numeral hotkeys 1-9, 0 are reserved exclusively for Saved User Patches (no clash with Factory Presets)
     const userMatch = this.userPresets.find((p) => p.hotkey === clean);
     return userMatch ? { ...userMatch, factory: false } : null;
+  }
+}
+
+const FACE_RIGS_KEY = 'oscilloscope_face_rigs_v1';
+
+/**
+ * Persistent store for Face/Body Motion Link Presets ("Rig Sets").
+ */
+export class FaceRigStore {
+  constructor(storage = null) {
+    this.storage = storage || (typeof window !== 'undefined' ? window.localStorage : null);
+    this.rigs = this.load();
+  }
+
+  load() {
+    if (!this.storage) return [];
+    try {
+      const raw = this.storage.getItem(FACE_RIGS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((r) => r && typeof r === 'object' && r.name) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  persist() {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(FACE_RIGS_KEY, JSON.stringify(this.rigs));
+    } catch {
+      // Ignore storage quota error
+    }
+  }
+
+  saveRig(name, modLinks) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const linksClone = JSON.parse(JSON.stringify(modLinks || {}));
+    const idx = this.rigs.findIndex((r) => r.name.toLowerCase() === cleanName.toLowerCase());
+    if (idx >= 0) {
+      this.rigs[idx] = { ...this.rigs[idx], name: cleanName, modLinks: linksClone };
+      this.persist();
+      return this.rigs[idx];
+    }
+    const created = {
+      id: `rig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      modLinks: linksClone
+    };
+    this.rigs.push(created);
+    this.persist();
+    return created;
+  }
+
+  renameRig(id, nextName) {
+    const clean = String(nextName || '').trim();
+    if (!clean) return null;
+    const target = this.rigs.find((r) => r.id === id);
+    if (!target) return null;
+    target.name = clean;
+    this.persist();
+    return target;
+  }
+
+  deleteRig(id) {
+    const before = this.rigs.length;
+    this.rigs = this.rigs.filter((r) => r.id !== id);
+    if (this.rigs.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
   }
 }

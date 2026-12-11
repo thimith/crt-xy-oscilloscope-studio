@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('crtDesktop', {
   getMetrics: () => ipcRenderer.invoke('desktop:getMetrics'),
   loadConfig: () => ipcRenderer.invoke('desktop:loadConfig'),
   saveConfig: (cfg) => ipcRenderer.invoke('desktop:saveConfig', cfg),
+  saveConfigSync: (cfg) => ipcRenderer.sendSync('desktop:saveConfigSync', cfg),
   checkUpdates: () => ipcRenderer.invoke('desktop:checkUpdates'),
   installUpdate: () => ipcRenderer.invoke('desktop:installUpdate'),
   reloadApp: () => ipcRenderer.invoke('desktop:reloadApp'),

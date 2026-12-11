@@ -697,6 +697,20 @@
                 <div id="activeLinksSummary" class="active-links-list"></div>
               </div>
 
+              <div class="card">
+                <div class="slider-head">
+                  <h2>Saved Motion Link Presets</h2>
+                  <span id="faceRigCountBadge" class="badge">0 Saved</span>
+                </div>
+                <div class="row-actions">
+                  <input id="faceRigNameInput" type="text" placeholder="Rig name (e.g. Head 3D Links)" maxlength="36" />
+                  <button id="saveFaceRigBtn" class="btn btn-accent btn-xs" type="button">Save Current Links</button>
+                </div>
+                <div id="faceRigList" class="user-preset-list" style="margin-top:6px;">
+                  <div class="mono-hint">Save all active Face/Body links into a preset to load them all in one click.</div>
+                </div>
+              </div>
+
               <div id="faceTabChannelsHost">
                 <div id="faceChannelCard" class="card">
                   <div class="slider-head">
@@ -834,11 +848,12 @@
       </div>
     </div>
 
-    <!-- PRESET UPDATE / DELETE CONFIRMATION MODAL -->
+    <!-- PRESET UPDATE / DELETE / RENAME CONFIRMATION MODAL -->
     <div id="presetConfirmModal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="presetConfirmTitle">
       <div class="confirm-dialog">
         <h3 id="presetConfirmTitle">Confirm Action</h3>
         <p id="presetConfirmMsg">Are you sure?</p>
+        <input id="presetConfirmInput" type="text" class="hidden" maxlength="36" aria-label="Preset Name" />
         <div class="row-actions" style="justify-content:flex-end;">
           <button id="presetConfirmCancelBtn" class="btn btn-secondary" type="button">Cancel</button>
           <button id="presetConfirmOkBtn" class="btn btn-accent" type="button">Confirm</button>
