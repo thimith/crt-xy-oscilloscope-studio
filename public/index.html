@@ -85,7 +85,7 @@
             <button class="rack-tab" data-tab="render" type="button" role="tab">Render</button>
             <button class="rack-tab" data-tab="distort" type="button" role="tab">Distort</button>
             <button class="rack-tab" data-tab="color" type="button" role="tab">Color/Grid</button>
-            <button class="rack-tab" data-tab="face" type="button" role="tab">Face/Body</button>
+            <button class="rack-tab" data-tab="face" type="button" role="tab">Face/Body<span id="faceTabRecDot" class="tab-rec-dot hidden" title="Camera Active"></span></button>
             <button class="rack-tab" data-tab="presets" type="button" role="tab">Presets</button>
           </nav>
 
@@ -585,6 +585,7 @@
                   <div class="slider-head">
                     <h2>Face, Head &amp; Body Camera Tracker</h2>
                     <div class="row-actions">
+                      <button id="faceCamRecBtn" class="btn btn-xs rec-blink-btn hidden" type="button" title="Camera Live — Click to Stop Camera">● REC</button>
                       <button id="collapseCamBtn" class="btn btn-secondary btn-xs" type="button" title="Collapse/expand camera preview">−</button>
                       <button id="detachCamBtn" class="btn btn-accent btn-xs" type="button" title="Pop camera alone into a movable/resizable external window">Pop Out Cam Alone</button>
                     </div>

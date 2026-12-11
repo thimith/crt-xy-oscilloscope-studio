@@ -235,6 +235,8 @@ const dom = {
 
   // Face & Body Tracking + Modulation UI
   faceCamToggleBtn: document.getElementById('faceCamToggleBtn'),
+  faceCamRecBtn: document.getElementById('faceCamRecBtn'),
+  faceTabRecDot: document.getElementById('faceTabRecDot'),
   faceCamSelect: document.getElementById('faceCamSelect'),
   faceCamVideo: document.getElementById('faceCamVideo'),
   faceCamOverlay: document.getElementById('faceCamOverlay'),
@@ -905,7 +907,117 @@ function buildSliderMetadata() {
       headSpan.appendChild(badgeEl);
     }
 
-    sliderMetaMap.set(key, { paramKey: key, label, sliderId, outId, rowEl, badgeEl, fmt, el });
+    // Compact DAW-style inline modulation impact & sensitivity controls directly inside each parameter card
+    let modStripEl = null;
+    let impactSliderEl = null;
+    let impactValEl = null;
+    let sensSliderEl = null;
+    let sensValEl = null;
+    let modToggleBtn = null;
+    if (rowEl) {
+      modStripEl = document.createElement('div');
+      modStripEl.className = 'param-mod-controls hidden';
+
+      const impDial = document.createElement('label');
+      impDial.className = 'param-mod-dial';
+      impDial.title = 'Impact on this parameter (drag small e.g. +10% for subtle movement even on huge body motion; double-click to reset)';
+      const impLbl = document.createElement('span');
+      impLbl.textContent = 'Impact';
+      impactSliderEl = document.createElement('input');
+      impactSliderEl.type = 'range';
+      impactSliderEl.min = '-1.5';
+      impactSliderEl.max = '1.5';
+      impactSliderEl.step = '0.02';
+      impactSliderEl.value = '0.75';
+      impactSliderEl.ariaLabel = `${label} Impact`;
+      impactValEl = document.createElement('output');
+      impactValEl.textContent = '+75%';
+      impactSliderEl.addEventListener('input', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.amount = Number(impactSliderEl.value);
+        impactValEl.textContent = `${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}%`;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      impactSliderEl.addEventListener('dblclick', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.amount = 0.75;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      impDial.appendChild(impLbl);
+      impDial.appendChild(impactSliderEl);
+      impDial.appendChild(impactValEl);
+
+      const sensDial = document.createElement('label');
+      sensDial.className = 'param-mod-dial';
+      sensDial.title = 'Motion Sensitivity (<1x = fine control over huge motions; >1x = fast micro-trigger; double-click to reset)';
+      const sensLbl = document.createElement('span');
+      sensLbl.textContent = 'Sens';
+      sensSliderEl = document.createElement('input');
+      sensSliderEl.type = 'range';
+      sensSliderEl.min = '0.1';
+      sensSliderEl.max = '4.0';
+      sensSliderEl.step = '0.05';
+      sensSliderEl.value = '1.0';
+      sensSliderEl.ariaLabel = `${label} Sensitivity`;
+      sensValEl = document.createElement('output');
+      sensValEl.textContent = '1.00x';
+      sensSliderEl.addEventListener('input', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.sensitivity = Number(sensSliderEl.value);
+        sensValEl.textContent = `${cfg.sensitivity.toFixed(2)}x`;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      sensSliderEl.addEventListener('dblclick', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        cfg.sensitivity = 1.0;
+        modulator.persist();
+        refreshModulationBadges();
+      });
+      sensDial.appendChild(sensLbl);
+      sensDial.appendChild(sensSliderEl);
+      sensDial.appendChild(sensValEl);
+
+      modToggleBtn = document.createElement('button');
+      modToggleBtn.type = 'button';
+      modToggleBtn.className = 'btn btn-xs btn-accent';
+      modToggleBtn.textContent = 'ON';
+      modToggleBtn.title = 'Turn modulation ON or OFF temporarily';
+      modToggleBtn.addEventListener('click', () => {
+        const cfg = modulator.getLink(key);
+        if (!cfg) return;
+        modulator.setLinkEnabled(key, cfg.enabled === false);
+        refreshModulationBadges();
+      });
+
+      modStripEl.appendChild(impDial);
+      modStripEl.appendChild(sensDial);
+      modStripEl.appendChild(modToggleBtn);
+      rowEl.appendChild(modStripEl);
+    }
+
+    sliderMetaMap.set(key, {
+      paramKey: key,
+      label,
+      sliderId,
+      outId,
+      rowEl,
+      badgeEl,
+      modStripEl,
+      impactSliderEl,
+      impactValEl,
+      sensSliderEl,
+      sensValEl,
+      modToggleBtn,
+      fmt,
+      el
+    });
 
     el.addEventListener('pointerdown', () => {
       if (midi.learning) {
@@ -1088,16 +1200,40 @@ function refreshModulationBadges() {
         meta.badgeEl.textContent = '';
         meta.badgeEl.classList.add('hidden');
       }
-      if (!isActive) {
-        if (meta.rowEl) {
-          meta.rowEl.style.removeProperty('--mod-live');
-          meta.rowEl.style.removeProperty('--mod-lo');
-          meta.rowEl.style.removeProperty('--mod-hi');
+    }
+    if (meta.modStripEl) {
+      meta.modStripEl.classList.toggle('hidden', !link);
+      if (link) {
+        const amt = Number(link.amount ?? 0.75);
+        const sens = Number(link.sensitivity ?? 1.0);
+        if (meta.impactSliderEl && Number(meta.impactSliderEl.value) !== amt) {
+          meta.impactSliderEl.value = String(amt);
         }
-        const outEl = document.getElementById(meta.outId);
-        if (outEl && state[paramKey] !== undefined) {
-          outEl.textContent = meta.fmt(state[paramKey]);
+        if (meta.impactValEl) {
+          meta.impactValEl.textContent = `${amt >= 0 ? '+' : ''}${Math.round(amt * 100)}%`;
         }
+        if (meta.sensSliderEl && Number(meta.sensSliderEl.value) !== sens) {
+          meta.sensSliderEl.value = String(sens);
+        }
+        if (meta.sensValEl) {
+          meta.sensValEl.textContent = `${sens.toFixed(2)}x`;
+        }
+        if (meta.modToggleBtn) {
+          meta.modToggleBtn.textContent = isActive ? 'ON' : 'OFF';
+          meta.modToggleBtn.classList.toggle('btn-accent', isActive);
+          meta.modToggleBtn.classList.toggle('btn-secondary', !isActive);
+        }
+      }
+    }
+    if (!isActive) {
+      if (meta.rowEl) {
+        meta.rowEl.style.removeProperty('--mod-live');
+        meta.rowEl.style.removeProperty('--mod-lo');
+        meta.rowEl.style.removeProperty('--mod-hi');
+      }
+      const outEl = document.getElementById(meta.outId);
+      if (outEl && state[paramKey] !== undefined) {
+        outEl.textContent = meta.fmt(state[paramKey]);
       }
     }
   }
@@ -1145,7 +1281,7 @@ function refreshModulationBadges() {
     const topRow = document.createElement('div');
     topRow.className = 'active-link-top';
     const text = document.createElement('span');
-    text.textContent = `${ch ? ch.label : cfg.channelId} → ${meta ? meta.label : paramKey} (${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}%)`;
+    text.textContent = `${ch ? ch.label : cfg.channelId} → ${meta ? meta.label : paramKey} (${cfg.amount >= 0 ? '+' : ''}${Math.round(cfg.amount * 100)}% · ${sensVal.toFixed(2)}x)`;
 
     const actions = document.createElement('div');
     actions.className = 'row-actions';
@@ -1172,39 +1308,7 @@ function refreshModulationBadges() {
     topRow.appendChild(text);
     topRow.appendChild(actions);
 
-    const sensRow = document.createElement('div');
-    sensRow.className = 'active-link-sens';
-    const sensLabel = document.createElement('span');
-    sensLabel.textContent = 'Sensitivity';
-    const sensSlider = document.createElement('input');
-    sensSlider.type = 'range';
-    sensSlider.min = '0.1';
-    sensSlider.max = '4.0';
-    sensSlider.step = '0.05';
-    sensSlider.value = String(sensVal);
-    sensSlider.title = 'Double-click to reset sensitivity to 1.00x';
-    const sensOut = document.createElement('output');
-    sensOut.textContent = `${sensVal.toFixed(2)}x`;
-    sensSlider.addEventListener('input', () => {
-      const nextS = Number(sensSlider.value);
-      cfg.sensitivity = nextS;
-      sensOut.textContent = `${nextS.toFixed(2)}x`;
-      modulator.persist();
-      saveDesktopConfig();
-    });
-    sensSlider.addEventListener('dblclick', () => {
-      cfg.sensitivity = 1.0;
-      sensSlider.value = '1';
-      sensOut.textContent = '1.00x';
-      modulator.persist();
-      saveDesktopConfig();
-    });
-    sensRow.appendChild(sensLabel);
-    sensRow.appendChild(sensSlider);
-    sensRow.appendChild(sensOut);
-
     item.appendChild(topRow);
-    item.appendChild(sensRow);
     dom.activeLinksSummary.appendChild(item);
   }
 }
@@ -2315,9 +2419,20 @@ function initUI() {
     showBanner('Cleared all Face/Body parameter links');
   });
 
+  const setCameraRecUi = (active) => {
+    dom.faceTabRecDot?.classList.toggle('hidden', !active);
+    dom.faceCamRecBtn?.classList.toggle('hidden', !active);
+  };
+  if (dom.faceCamRecBtn) {
+    dom.faceCamRecBtn.addEventListener('click', () => {
+      if (tracker.cameraRunning) dom.faceCamToggleBtn.click();
+    });
+  }
+
   dom.faceCamToggleBtn.addEventListener('click', async () => {
     if (tracker.cameraRunning) {
       tracker.stopCamera();
+      setCameraRecUi(false);
       dom.faceCamToggleBtn.textContent = 'Start Camera Tracking';
       dom.faceCamStatus.textContent = 'CAM OFF · DRAG ANY SLIDER TO PREVIEW';
       if (detachedCamVideo) detachedCamVideo.srcObject = null;
@@ -2332,8 +2447,9 @@ function initUI() {
     const ok = await tracker.startCamera(dom.faceCamVideo, dom.faceCamSelect.value);
     if (ok) {
       await populateFaceCameras();
+      setCameraRecUi(true);
       dom.faceCamToggleBtn.textContent = 'Stop Camera Tracking';
-      dom.faceCamStatus.textContent = 'LIVE · TRACKING 66 FACE & BODY SIGNALS';
+      dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS';
       if (detachedCamVideo && dom.faceCamVideo.srcObject) {
         detachedCamVideo.srcObject = dom.faceCamVideo.srcObject;
         detachedCamVideo.play?.().catch(() => {});
@@ -2344,6 +2460,7 @@ function initUI() {
       }
       showBanner('Face, Head & Body Tracking Active');
     } else {
+      setCameraRecUi(false);
       const reason = tracker.modelError || 'Camera could not be started (check permissions or device in use).';
       dom.faceCamStatus.textContent = `CAM BLOCKED: ${reason}`;
       showBanner(reason, 4800);
@@ -2354,12 +2471,14 @@ function initUI() {
     dom.faceCamStatus.textContent = 'SWITCHING CAMERA...';
     const ok = await tracker.startCamera(dom.faceCamVideo, dom.faceCamSelect.value);
     if (ok) {
-      dom.faceCamStatus.textContent = 'LIVE · TRACKING 66 FACE & BODY SIGNALS';
+      setCameraRecUi(true);
+      dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS';
       if (detachedCamVideo && dom.faceCamVideo.srcObject) {
         detachedCamVideo.srcObject = dom.faceCamVideo.srcObject;
         detachedCamVideo.play?.().catch(() => {});
       }
     } else {
+      setCameraRecUi(false);
       const reason = tracker.modelError || 'Selected camera could not start.';
       dom.faceCamToggleBtn.textContent = 'Start Camera Tracking';
       dom.faceCamStatus.textContent = `CAM BLOCKED: ${reason}`;
