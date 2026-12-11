@@ -119,6 +119,20 @@ async function createStudioWindow() {
   });
 
   attachWindowOpenPolicy(mainWindow);
+  mainWindow.webContents.on('console-message', (event, legacyLevel, legacyMessage, legacyLine, legacySource) => {
+    const level = event?.level !== undefined ? event.level : legacyLevel;
+    const message = event?.message !== undefined ? event.message : legacyMessage;
+    const line = event?.lineNumber !== undefined ? event.lineNumber : legacyLine;
+    const sourceId = event?.sourceId !== undefined ? event.sourceId : legacySource;
+    if (!message || /Electron Security Warning/i.test(message)) return;
+    const numLevel = typeof level === 'string' ? ({ error: 3, warning: 2, warn: 2 }[level] ?? 1) : Number(level);
+    const tag = numLevel >= 3 ? '[CRT-ERR]' : numLevel === 2 ? '[CRT-WARN]' : '[CRT-LOG]';
+    if (numLevel >= 2 || String(message).startsWith('[CRT')) {
+      const src = sourceId ? `${path.basename(sourceId)}:${line || 0}` : 'renderer';
+      const fn = numLevel >= 3 ? console.error : numLevel === 2 ? console.warn : console.log;
+      fn(`${tag} (${src}) ${message}`);
+    }
+  });
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const isDevToolsShortcut =
       input.type === 'keyDown' &&

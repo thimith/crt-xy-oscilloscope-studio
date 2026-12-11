@@ -453,10 +453,8 @@ export class ScopePresetStore {
   getByHotkey(digit) {
     const clean = String(digit || '').trim();
     if (!clean) return null;
-    // User presets override factory hotkeys if assigned the same digit
+    // Numeral hotkeys 1-9, 0 are reserved exclusively for Saved User Patches (no clash with Factory Presets)
     const userMatch = this.userPresets.find((p) => p.hotkey === clean);
-    if (userMatch) return { ...userMatch, factory: false };
-    const factoryMatch = FACTORY_PRESETS.find((p) => p.hotkey === clean);
-    return factoryMatch ? { ...factoryMatch, factory: true } : null;
+    return userMatch ? { ...userMatch, factory: false } : null;
   }
 }

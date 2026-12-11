@@ -74,6 +74,15 @@
           <span id="gpuReadout" class="stat-pill gpu-pill" title="Hardware WebGL2 GPU Renderer">GPU: ...</span>
           <span id="vertexReadout" class="stat-pill">0 PTS</span>
           <span id="fpsReadout" class="stat-pill">-- FPS</span>
+          <select id="viewerRatioSelect" class="ratio-select" aria-label="Viewer Output Ratio" title="Set CRT output aspect ratio">
+            <option value="auto">Ratio: Auto Fill</option>
+            <option value="4:3">Ratio: 4:3 CRT</option>
+            <option value="1:1">Ratio: 1:1 Square</option>
+            <option value="16:9">Ratio: 16:9 Wide</option>
+            <option value="9:16">Ratio: 9:16 Vertical</option>
+            <option value="16:10">Ratio: 16:10</option>
+            <option value="21:9">Ratio: 21:9 Cinema</option>
+          </select>
           <button id="topAudioPlayBtn" class="btn btn-secondary btn-xs" type="button" title="Play or Pause Audio">▶ Play</button>
           <button id="pauseScopeBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Pause CRT rendering to save GPU">Pause Viewer</button>
           <button id="errorConsoleBtn" class="btn btn-secondary btn-xs" type="button" title="Open Error &amp; Diagnostic Console (F12 in Desktop App for DevTools)">Console (0)</button>
@@ -83,8 +92,9 @@
 
       <div id="errorConsoleDrawer" class="error-console-drawer hidden" role="region" aria-label="Diagnostic &amp; Error Console">
         <div class="error-console-head">
-          <span>DIAGNOSTIC &amp; ERROR CONSOLE (Press F12 / Ctrl+Shift+I for full DevTools)</span>
+          <span>DIAGNOSTIC &amp; ERROR CONSOLE (Press F12 / Ctrl+Shift+I for DevTools · Also mirrors to terminal)</span>
           <div class="row-actions">
+            <button id="copyErrorConsoleBtn" class="btn btn-accent btn-xs" type="button">Copy Logs</button>
             <button id="clearErrorConsoleBtn" class="btn btn-secondary btn-xs" type="button">Clear</button>
             <button id="closeErrorConsoleBtn" class="btn btn-secondary btn-xs" type="button">×</button>
           </div>
@@ -275,6 +285,7 @@
               <div class="card">
                 <h2>3-Band EQ &amp; Kick Isolator</h2>
                 <div id="eqPresetButtons" class="filter-chips"></div>
+                <canvas id="eqSpectrumCanvas" class="eq-spectrum-canvas" width="430" height="118" title="Live FFT Spectrum, 3-Band EQ Curve &amp; Kick Threshold"></canvas>
                 <div class="slider-row">
                   <div class="slider-head"><span>Bass / Kick Gain</span><output id="eqBassGainVal">1.00</output></div>
                   <input id="eqBassGainSlider" type="range" min="0" max="3.0" step="0.05" value="1.0" />
@@ -378,6 +389,16 @@
                   <input id="invertImageToggle" type="checkbox" />
                   <span>Invert Source Image Luminance</span>
                 </label>
+              </div>
+
+              <div class="card">
+                <div class="slider-head">
+                  <h2>Saved 3D Object Library (.OBJ / .GLB)</h2>
+                  <span id="library3dCountBadge" class="badge">0 Saved</span>
+                </div>
+                <div id="library3dList" class="user-preset-list">
+                  <div class="mono-hint">Uploaded .OBJ and .GLB models are automatically saved here for instant reuse until deleted.</div>
+                </div>
               </div>
             </section>
 
@@ -729,13 +750,8 @@
               </div>
 
               <div class="card">
-                <h2>Factory Presets (Hotkeys 1–7)</h2>
-                <div id="factoryPresetList" class="user-preset-list"></div>
-              </div>
-
-              <div class="card">
                 <div class="slider-head">
-                  <h2>Saved User Patches</h2>
+                  <h2>Saved User Patches (Hotkeys 1–0)</h2>
                   <div class="row-actions">
                     <button id="exportPresetsBtn" class="btn btn-secondary btn-xs" type="button">Export JSON</button>
                     <label class="btn btn-secondary btn-xs file-label" style="flex:0 0 auto;">
@@ -746,6 +762,11 @@
                 </div>
                 <div id="userPresetList" class="user-preset-list"></div>
               </div>
+
+              <details class="card factory-details">
+                <summary class="factory-summary">Factory Reference Presets (No Hotkeys · Click to Expand)</summary>
+                <div id="factoryPresetList" class="user-preset-list" style="margin-top:8px;"></div>
+              </details>
 
               <div class="card" id="vjDesktopCard">
                 <div class="slider-head">

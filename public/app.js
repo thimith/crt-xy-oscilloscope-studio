@@ -50,7 +50,11 @@ import {
   clearPersistedAudioFile,
   savePersistedMedia,
   loadPersistedMedia,
-  clearPersistedMedia
+  clearPersistedMedia,
+  listLibrary3dModels,
+  saveLibrary3dModel,
+  loadLibrary3dModel,
+  deleteLibrary3dModel
 } from './mediaPersistence.js';
 
 const MAX_BUFFER_VERTS = 65536;
@@ -61,9 +65,11 @@ const state = {
   uploadedObj: null,   // { mesh, name }
   uploadedGlb: null,   // { scene, name }
   uploaded3dFile: null, // File / Blob handle for IndexedDB persistence across presets
+  activeLibrary3dId: null,
   glbClipIdx: 0,
   glbAnimPlaying: true,
   glbSpeed: 1.0,
+  viewerRatio: 'auto',
   meshSampleMode: 'wireframe',
   traceMode: 'edges',
   maxPoints: 6000,
@@ -243,8 +249,13 @@ const dom = {
   errorConsoleBtn: document.getElementById('errorConsoleBtn'),
   errorConsoleDrawer: document.getElementById('errorConsoleDrawer'),
   errorConsoleList: document.getElementById('errorConsoleList'),
+  copyErrorConsoleBtn: document.getElementById('copyErrorConsoleBtn'),
   clearErrorConsoleBtn: document.getElementById('clearErrorConsoleBtn'),
   closeErrorConsoleBtn: document.getElementById('closeErrorConsoleBtn'),
+  viewerRatioSelect: document.getElementById('viewerRatioSelect'),
+  eqSpectrumCanvas: document.getElementById('eqSpectrumCanvas'),
+  library3dList: document.getElementById('library3dList'),
+  library3dCountBadge: document.getElementById('library3dCountBadge'),
   toggleRackBtn: document.getElementById('toggleRackBtn'),
   mainWorkspace: document.getElementById('mainWorkspace'),
   rackResizer: document.getElementById('rackResizer'),
@@ -359,6 +370,7 @@ const midi = new MidiController();
 const graticuleCtx = dom.graticuleCanvas.getContext('2d');
 const miniCtx = dom.miniScopeCanvas.getContext('2d');
 const faceOverlayCtx = dom.faceCamOverlay.getContext('2d');
+const eqSpecCtx = dom.eqSpectrumCanvas ? dom.eqSpectrumCanvas.getContext('2d') : null;
 
 const outPosX = new Float32Array(MAX_BUFFER_VERTS);
 const outPosY = new Float32Array(MAX_BUFFER_VERTS);
@@ -378,11 +390,19 @@ function showBanner(msg, ms = 2600) {
 }
 
 const errorLogEntries = [];
-function logConsoleEntry(level, source, detail) {
+function logConsoleEntry(level, source, detail, errObj = null) {
   const ts = new Date().toTimeString().slice(0, 8);
-  const text = `[${ts}] [${source}] ${String(detail || '').trim()}`;
+  const stackLine = errObj?.stack ? ` (${String(errObj.stack).split('\n')[1]?.trim() || ''})` : '';
+  const text = `[${ts}] [${source}] ${String(detail || '').trim()}${stackLine}`;
   errorLogEntries.push({ level, text });
-  if (errorLogEntries.length > 80) errorLogEntries.shift();
+  if (errorLogEntries.length > 120) errorLogEntries.shift();
+
+  // Mirror info/error/warn to browser/Electron stdout cleanly so user can copy from terminal OR drawer
+  if (level === 'error') {
+    _origConsoleError(`[CRT-ERR] ${text}`);
+  } else if (level === 'warn') {
+    _origConsoleWarn(`[CRT-WARN] ${text}`);
+  }
 
   if (dom.errorConsoleBtn) {
     const errCount = errorLogEntries.filter((e) => e.level === 'error').length;
@@ -394,28 +414,34 @@ function logConsoleEntry(level, source, detail) {
     for (let i = errorLogEntries.length - 1; i >= 0; i -= 1) {
       const entry = errorLogEntries[i];
       const div = document.createElement('div');
-      div.className = `error-console-row${entry.level === 'warn' ? ' is-warn' : ''}`;
+      div.className = `error-console-row${entry.level === 'warn' ? ' is-warn' : entry.level === 'info' ? ' is-info' : ''}`;
       div.textContent = entry.text;
       dom.errorConsoleList.appendChild(div);
     }
   }
 }
 
+const _origConsoleError = console.error.bind(console);
+const _origConsoleWarn = console.warn.bind(console);
 window.addEventListener('error', (e) => {
-  logConsoleEntry('error', 'Runtime', e.message || 'Uncaught runtime error');
+  logConsoleEntry('error', 'Runtime', e.message || 'Uncaught runtime error', e.error);
 });
 window.addEventListener('unhandledrejection', (e) => {
-  logConsoleEntry('error', 'Promise', e.reason?.message || String(e.reason || 'Unhandled rejection'));
+  logConsoleEntry('error', 'Promise', e.reason?.message || String(e.reason || 'Unhandled rejection'), e.reason);
 });
-const _origConsoleError = console.error.bind(console);
 console.error = (...args) => {
   _origConsoleError(...args);
-  logConsoleEntry('error', 'console.error', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+  const first = args.join(' ');
+  if (!first.startsWith('[CRT-ERR]')) {
+    logConsoleEntry('error', 'console.error', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+  }
 };
-const _origConsoleWarn = console.warn.bind(console);
 console.warn = (...args) => {
   _origConsoleWarn(...args);
-  logConsoleEntry('warn', 'console.warn', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+  const first = args.join(' ');
+  if (!first.startsWith('[CRT-WARN]')) {
+    logConsoleEntry('warn', 'console.warn', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+  }
 };
 
 function populateSelect(selectEl, items, value) {
@@ -487,8 +513,37 @@ function redrawGraticule(renderState = state) {
   });
 }
 
+const RATIO_MAP = {
+  '4:3': 4 / 3,
+  '1:1': 1,
+  '16:9': 16 / 9,
+  '9:16': 9 / 16,
+  '16:10': 16 / 10,
+  '21:9': 21 / 9
+};
+
 function syncCanvasSizes() {
-  const rect = dom.crtBezel.querySelector('.crt-screen-wrap').getBoundingClientRect();
+  const screenWrap = dom.crtBezel.querySelector('.crt-screen-wrap');
+  const bezelRect = dom.crtBezel.getBoundingClientRect();
+  const availW = Math.max(240, bezelRect.width - 28);
+  const availH = Math.max(180, bezelRect.height - 28);
+
+  const ratioVal = RATIO_MAP[state.viewerRatio];
+  if (ratioVal && screenWrap) {
+    let fitW = availW;
+    let fitH = fitW / ratioVal;
+    if (fitH > availH) {
+      fitH = availH;
+      fitW = fitH * ratioVal;
+    }
+    screenWrap.style.width = `${Math.round(fitW)}px`;
+    screenWrap.style.height = `${Math.round(fitH)}px`;
+  } else if (screenWrap) {
+    screenWrap.style.width = '100%';
+    screenWrap.style.height = '100%';
+  }
+
+  const rect = screenWrap.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const scale = Math.max(0.35, Math.min(1, Number(state.renderScale) || 1));
   const sw = Math.max(240, Math.round(rect.width * dpr * scale));
@@ -718,6 +773,7 @@ function syncAllControlsFromState() {
   if (dom.bgVideoPopOpacitySlider) dom.bgVideoPopOpacitySlider.value = String(state.bgVideoOpacity);
   if (dom.bgVideoPopOpacityVal) dom.bgVideoPopOpacityVal.textContent = `${Math.round(Number(state.bgVideoOpacity) * 100)}%`;
   if (dom.bgVideoMirrorToggle) dom.bgVideoMirrorToggle.checked = state.bgVideoMirror !== false;
+  if (dom.viewerRatioSelect) dom.viewerRatioSelect.value = state.viewerRatio || 'auto';
 
   updateVolumeButtonUI();
   renderEqButtons();
@@ -800,6 +856,11 @@ function applyPreset(preset, { silent = false } = {}) {
           restored = await loadPersistedMedia(k);
           if (restored?.file) break;
         }
+        if (!restored?.file && expectedName) {
+          const libItems = await listLibrary3dModels();
+          const match = libItems.find((m) => m.name.toLowerCase() === expectedName.toLowerCase());
+          if (match) restored = await loadLibrary3dModel(match.id);
+        }
         if (restored?.file) {
           pending3dPresetId = null;
           await handleObjFile(restored.file, { silent: true, skipPersist: true, preserveCurrentSettings: true });
@@ -828,7 +889,7 @@ function renderQuickPresetButtons() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `preset-chip ${state.activePresetId === preset.id ? 'active' : ''}`;
-    btn.textContent = `[${preset.hotkey}] ${preset.name}`;
+    btn.textContent = preset.name;
     btn.addEventListener('click', () => applyPreset(preset));
     dom.quickPresetBar.appendChild(btn);
   }
@@ -846,7 +907,7 @@ function renderFactoryPresetList() {
     btn.className = `btn ${state.activePresetId === preset.id ? 'btn-accent' : 'btn-secondary'}`;
     btn.style.flex = '1';
     btn.style.textAlign = 'left';
-    btn.textContent = `[${preset.hotkey}] ${preset.name}`;
+    btn.textContent = preset.name;
     btn.addEventListener('click', () => applyPreset(preset));
 
     const isDef = defaultId === preset.id;
@@ -1053,9 +1114,96 @@ function syncGlbAnimationControls() {
 
 let pending3dPresetId = null;
 
-async function handleObjFile(file, { silent = false, skipPersist = false, preserveCurrentSettings = false } = {}) {
+async function refresh3dLibraryUi() {
+  if (!dom.library3dList) return;
+  const items = await listLibrary3dModels();
+  if (dom.library3dCountBadge) {
+    dom.library3dCountBadge.textContent = `${items.length} Saved`;
+  }
+
+  // Keep saved 3D models accessible directly inside the Active Target dropdown
+  let libGroup = dom.targetSelect.querySelector('optgroup[data-lib3d="1"]');
+  if (items.length > 0) {
+    if (!libGroup) {
+      libGroup = document.createElement('optgroup');
+      libGroup.dataset.lib3d = '1';
+      libGroup.label = 'Saved 3D Library (.GLB / .OBJ)';
+      dom.targetSelect.appendChild(libGroup);
+    }
+    libGroup.innerHTML = '';
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = `lib:${item.id}`;
+      opt.textContent = `[3D Lib] ${item.name}`;
+      libGroup.appendChild(opt);
+    }
+  } else if (libGroup) {
+    libGroup.remove();
+  }
+
+  dom.library3dList.innerHTML = '';
+  if (items.length === 0) {
+    const hint = document.createElement('div');
+    hint.className = 'mono-hint';
+    hint.textContent = 'Uploaded .OBJ and .GLB models are automatically saved here until you delete them.';
+    dom.library3dList.appendChild(hint);
+    return;
+  }
+
+  for (const item of items) {
+    const isActive =
+      state.activeLibrary3dId === item.id &&
+      (state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__');
+    const row = document.createElement('div');
+    row.className = 'user-preset-row';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = `btn ${isActive ? 'btn-accent' : 'btn-secondary'}`;
+    loadBtn.style.flex = '1';
+    loadBtn.style.textAlign = 'left';
+    const clipsText = item.clipCount > 0 ? ` · ${item.clipCount}c` : '';
+    loadBtn.innerHTML = `${item.name} <span class="library-3d-meta">(${item.vertCount}v${clipsText} · ${item.kind.toUpperCase()})</span>`;
+    loadBtn.addEventListener('click', async () => {
+      const loaded = await loadLibrary3dModel(item.id);
+      if (!loaded?.file) {
+        logConsoleEntry('error', '3D Library', `Saved 3D file "${item.name}" could not be read from IndexedDB.`);
+        showBanner(`Missing 3D library blob: ${item.name}`, 3600);
+        return;
+      }
+      state.activeLibrary3dId = item.id;
+      await handleObjFile(loaded.file, { skipLibrarySave: true });
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-secondary btn-xs';
+    delBtn.textContent = 'Del';
+    delBtn.title = 'Remove permanently from 3D Library';
+    delBtn.addEventListener('click', async () => {
+      const ok = await requestPresetConfirm({
+        title: 'Delete 3D Model From Library',
+        message: `Remove "${item.name}" from your saved 3D Library?`,
+        okLabel: 'Delete',
+        danger: true
+      });
+      if (!ok) return;
+      await deleteLibrary3dModel(item.id);
+      if (state.activeLibrary3dId === item.id) state.activeLibrary3dId = null;
+      await refresh3dLibraryUi();
+      showBanner(`Removed from 3D Library: ${item.name}`);
+    });
+
+    row.appendChild(loadBtn);
+    row.appendChild(delBtn);
+    dom.library3dList.appendChild(row);
+  }
+}
+
+async function handleObjFile(file, { silent = false, skipPersist = false, skipLibrarySave = false, preserveCurrentSettings = false } = {}) {
   if (!file) return;
   const name = file.name || 'model';
+  logConsoleEntry('info', '3D Load', `Parsing "${name}" (${Math.round((file.size || 0) / 1024)} KB)...`);
   if (/\.(glb|gltf)$/i.test(name)) {
     try {
       const data = /\.gltf$/i.test(name) ? await file.text() : await file.arrayBuffer();
@@ -1063,6 +1211,17 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
       state.uploadedGlb = { scene, name };
       state.uploaded3dFile = file;
       if (!skipPersist) await savePersistedMedia('active_3d_file', file);
+      if (!skipLibrarySave) {
+        const savedMeta = await saveLibrary3dModel({
+          file,
+          name,
+          kind: 'glb',
+          vertCount: scene.verticesCount,
+          edgeCount: scene.edges.length,
+          clipCount: scene.animations.length
+        });
+        if (savedMeta) state.activeLibrary3dId = savedMeta.id;
+      }
       if (!preserveCurrentSettings) {
         state.glbClipIdx = 0;
         state.glbAnimPlaying = true;
@@ -1080,9 +1239,11 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
       dom.targetSelect.value = '__uploaded_glb__';
       const animNote = scene.animations.length > 0 ? ` · ${scene.animations.length} clip(s)` : ' · static mesh';
       dom.uploadedImageBadge.textContent = `3D GLB: ${name} (${scene.verticesCount}v / ${scene.edges.length}e${animNote})`;
+      logConsoleEntry('info', 'GLB Ready', `${name}: ${scene.verticesCount} vertices, ${scene.edges.length} edges${animNote}`);
       syncGlbAnimationControls();
       rebuildTargetGeometry();
       redrawGraticule();
+      await refresh3dLibraryUi();
 
       // If user clicked a saved 3D preset earlier that was missing its GLB binary, bind & persist it automatically!
       if (pending3dPresetId && !skipPersist) {
@@ -1100,10 +1261,10 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
           return;
         }
       }
-      if (!silent) showBanner(`GLB 3D Mapped: ${name}${animNote}`);
+      if (!silent) showBanner(`GLB Mapped & Saved to Library: ${name}${animNote}`);
     } catch (err) {
       const msg = err?.message || '3D .GLB parse failed';
-      logConsoleEntry('error', 'GLB Load', msg);
+      logConsoleEntry('error', 'GLB Load', msg, err);
       showBanner(msg, 4800);
     }
     return;
@@ -1114,6 +1275,17 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
     state.uploadedObj = { mesh, name };
     state.uploaded3dFile = file;
     if (!skipPersist) await savePersistedMedia('active_3d_file', file);
+    if (!skipLibrarySave) {
+      const savedMeta = await saveLibrary3dModel({
+        file,
+        name,
+        kind: 'obj',
+        vertCount: mesh.vertices.length,
+        edgeCount: mesh.edges.length,
+        clipCount: 0
+      });
+      if (savedMeta) state.activeLibrary3dId = savedMeta.id;
+    }
     if (!dom.targetSelect.querySelector('option[value="__uploaded_obj__"]')) {
       const opt = document.createElement('option');
       opt.value = '__uploaded_obj__';
@@ -1125,9 +1297,11 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
     state.targetId = '__uploaded_obj__';
     dom.targetSelect.value = '__uploaded_obj__';
     dom.uploadedImageBadge.textContent = `3D OBJ: ${state.uploadedObj.name} (${mesh.vertices.length}v / ${mesh.edges.length}e)`;
+    logConsoleEntry('info', 'OBJ Ready', `${name}: ${mesh.vertices.length} vertices, ${mesh.edges.length} edges`);
     syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
+    await refresh3dLibraryUi();
 
     if (pending3dPresetId && !skipPersist) {
       const targetPreset = presetStore.getById(pending3dPresetId);
@@ -1144,10 +1318,10 @@ async function handleObjFile(file, { silent = false, skipPersist = false, preser
         return;
       }
     }
-    if (!silent) showBanner(`3D Mesh Mapped: ${state.uploadedObj.name}`);
+    if (!silent) showBanner(`OBJ Mapped & Saved to Library: ${state.uploadedObj.name}`);
   } catch (err) {
     const msg = err?.message || '3D .OBJ parse failed';
-    logConsoleEntry('error', 'OBJ Load', msg);
+    logConsoleEntry('error', 'OBJ Load', msg, err);
     showBanner(msg, 4500);
   }
 }
@@ -2054,6 +2228,126 @@ function drawMiniXyPreview(audioSample) {
   miniCtx.stroke();
 }
 
+function drawEqSpectrumVisualizer(audioSample, params = state) {
+  if (!eqSpecCtx || !dom.eqSpectrumCanvas || !audioSample) return;
+  const w = dom.eqSpectrumCanvas.width;
+  const h = dom.eqSpectrumCanvas.height;
+  const kickMeterW = 42;
+  const plotW = w - kickMeterW - 6;
+
+  eqSpecCtx.fillStyle = '#070b10';
+  eqSpecCtx.fillRect(0, 0, w, h);
+
+  const lowHz = Math.max(30, Number(params.eqLowHz) || 140);
+  const highHz = Math.max(lowHz + 100, Number(params.eqHighHz) || 2400);
+  const bassG = Math.max(0, Number(params.eqBassGain ?? 1.0));
+  const midG = Math.max(0, Number(params.eqMidGain ?? 1.0));
+  const highG = Math.max(0, Number(params.eqHighGain ?? 1.0));
+  const thresh = Math.max(0, Math.min(1, Number(params.kickThreshold ?? 0.22)));
+
+  const logMin = Math.log10(30);
+  const logMax = Math.log10(12000);
+  const hzToX = (hz) => Math.max(0, Math.min(plotW, ((Math.log10(Math.max(30, hz)) - logMin) / (logMax - logMin)) * plotW));
+
+  const xLow = hzToX(lowHz);
+  const xHigh = hzToX(highHz);
+
+  // Subtle band tint backgrounds
+  eqSpecCtx.fillStyle = 'rgba(32, 242, 139, 0.05)';
+  eqSpecCtx.fillRect(0, 0, xLow, h);
+  eqSpecCtx.fillStyle = 'rgba(0, 217, 255, 0.04)';
+  eqSpecCtx.fillRect(xLow, 0, Math.max(0, xHigh - xLow), h);
+  eqSpecCtx.fillStyle = 'rgba(255, 156, 42, 0.04)';
+  eqSpecCtx.fillRect(xHigh, 0, Math.max(0, plotW - xHigh), h);
+
+  // Live FFT spectrum bars colored by EQ band
+  const bins = audioSample.freqBins;
+  if (bins && bins.length > 4) {
+    const nyquist = (audioEngine.audioCtx?.sampleRate || 48000) * 0.5;
+    const barCount = 48;
+    const barW = Math.max(2, plotW / barCount - 1);
+    for (let bi = 0; bi < barCount; bi += 1) {
+      const f0 = Math.pow(10, logMin + (bi / barCount) * (logMax - logMin));
+      const f1 = Math.pow(10, logMin + ((bi + 1) / barCount) * (logMax - logMin));
+      const k0 = Math.max(0, Math.min(bins.length - 1, Math.floor((f0 / nyquist) * bins.length)));
+      const k1 = Math.max(k0 + 1, Math.min(bins.length, Math.ceil((f1 / nyquist) * bins.length)));
+      let peak = 0;
+      for (let k = k0; k < k1; k += 1) {
+        if (bins[k] > peak) peak = bins[k];
+      }
+      const norm = Math.min(1, peak / 255);
+      const barH = Math.max(2, norm * (h - 14));
+      const fc = (f0 + f1) * 0.5;
+      eqSpecCtx.fillStyle = fc < lowHz ? 'rgba(32, 242, 139, 0.78)' : fc < highHz ? 'rgba(0, 217, 255, 0.75)' : 'rgba(255, 156, 42, 0.75)';
+      eqSpecCtx.fillRect((bi / barCount) * plotW, h - barH, barW, barH);
+    }
+  }
+
+  // EQ response curve (0..3 gain range)
+  eqSpecCtx.strokeStyle = 'rgba(235, 250, 245, 0.86)';
+  eqSpecCtx.lineWidth = 1.6;
+  eqSpecCtx.beginPath();
+  for (let px = 0; px <= plotW; px += 4) {
+    const hz = Math.pow(10, logMin + (px / plotW) * (logMax - logMin));
+    const gain = hz < lowHz ? bassG : hz < highHz ? midG : highG;
+    const gy = h - 8 - Math.min(1, gain / 3.0) * (h - 20);
+    if (px === 0) eqSpecCtx.moveTo(px, gy);
+    else eqSpecCtx.lineTo(px, gy);
+  }
+  eqSpecCtx.stroke();
+
+  // Crossover cutoff lines + labels
+  eqSpecCtx.save();
+  eqSpecCtx.setLineDash([3, 3]);
+  eqSpecCtx.lineWidth = 1;
+  eqSpecCtx.font = '9px monospace';
+
+  eqSpecCtx.strokeStyle = 'rgba(32, 242, 139, 0.85)';
+  eqSpecCtx.beginPath();
+  eqSpecCtx.moveTo(xLow, 0);
+  eqSpecCtx.lineTo(xLow, h);
+  eqSpecCtx.stroke();
+  eqSpecCtx.fillStyle = '#7dffbd';
+  eqSpecCtx.fillText(`${Math.round(lowHz)}Hz`, Math.min(plotW - 34, xLow + 3), 11);
+
+  eqSpecCtx.strokeStyle = 'rgba(255, 156, 42, 0.85)';
+  eqSpecCtx.beginPath();
+  eqSpecCtx.moveTo(xHigh, 0);
+  eqSpecCtx.lineTo(xHigh, h);
+  eqSpecCtx.stroke();
+  eqSpecCtx.fillStyle = '#ffbe70';
+  eqSpecCtx.fillText(`${Math.round(highHz)}Hz`, Math.max(4, Math.min(plotW - 42, xHigh + 3)), 11);
+
+  // Horizontal Kick Threshold line across Bass + Kick Meter
+  const threshY = h - 6 - Math.min(1, thresh / 0.85) * (h - 14);
+  eqSpecCtx.strokeStyle = '#ff4b72';
+  eqSpecCtx.beginPath();
+  eqSpecCtx.moveTo(0, threshY);
+  eqSpecCtx.lineTo(w - 4, threshY);
+  eqSpecCtx.stroke();
+  eqSpecCtx.fillStyle = '#ff8ba3';
+  eqSpecCtx.fillText(`GATE ${thresh.toFixed(2)}`, 4, Math.max(10, threshY - 3));
+  eqSpecCtx.restore();
+
+  // Right-side live Kick Level Meter + beat flash indicator
+  const mx = plotW + 6;
+  const mw = kickMeterW - 6;
+  eqSpecCtx.fillStyle = '#0e141b';
+  eqSpecCtx.fillRect(mx, 0, mw, h);
+  eqSpecCtx.strokeStyle = '#26313e';
+  eqSpecCtx.strokeRect(mx + 0.5, 0.5, mw - 1, h - 1);
+
+  const kickLvl = Math.min(1, Number(audioSample.bass || 0) / 0.85);
+  const hit = Number(audioSample.transient || 0) > 0.04;
+  const lvlH = Math.max(2, kickLvl * (h - 14));
+  eqSpecCtx.fillStyle = hit ? '#ffffff' : '#20f28b';
+  eqSpecCtx.fillRect(mx + 4, h - 6 - lvlH, mw - 8, lvlH);
+
+  eqSpecCtx.font = 'bold 8.5px monospace';
+  eqSpecCtx.fillStyle = hit ? '#ffea70' : '#95abb8';
+  eqSpecCtx.fillText(hit ? 'KICK!' : 'KICK', mx + 4, 11);
+}
+
 function zeroAllDistortions() {
   state.audioWarp = 0.0;
   state.xyBlend = 0.0;
@@ -2262,11 +2556,22 @@ function initUI() {
     rebuildTargetGeometry();
     redrawGraticule();
   });
-  dom.targetSelect.addEventListener('change', () => {
-    state.targetId = dom.targetSelect.value;
+  dom.targetSelect.addEventListener('change', async () => {
+    const val = dom.targetSelect.value;
+    if (val.startsWith('lib:')) {
+      const libId = val.slice(4);
+      const loaded = await loadLibrary3dModel(libId);
+      if (loaded?.file) {
+        state.activeLibrary3dId = libId;
+        await handleObjFile(loaded.file, { skipLibrarySave: true });
+      }
+      return;
+    }
+    state.targetId = val;
     syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
+    refresh3dLibraryUi();
   });
   dom.glbAnimToggleBtn?.addEventListener('click', () => {
     state.glbAnimPlaying = !state.glbAnimPlaying;
@@ -2314,7 +2619,7 @@ function initUI() {
     dom.rackResizer.addEventListener('pointermove', (e) => {
       if (!resizingRack) return;
       const rect = dom.mainWorkspace.getBoundingClientRect();
-      const nextW = Math.max(260, Math.min(760, Math.round(rect.right - e.clientX)));
+      const nextW = Math.max(260, Math.min(820, Math.round(rect.right - e.clientX)));
       dom.mainWorkspace.style.setProperty('--rack-w', `${nextW}px`);
     });
     const endRackResize = () => {
@@ -2386,6 +2691,16 @@ function initUI() {
     dom.closeErrorConsoleBtn?.addEventListener('click', () => {
       dom.errorConsoleDrawer.classList.add('hidden');
     });
+    dom.copyErrorConsoleBtn?.addEventListener('click', async () => {
+      const txt = errorLogEntries.map((e) => e.text).join('\n') || 'No errors recorded.';
+      try {
+        await navigator.clipboard.writeText(txt);
+        showBanner('Copied diagnostic console logs to clipboard');
+      } catch {
+        console.log(txt);
+        showBanner('Printed logs to terminal console');
+      }
+    });
     dom.clearErrorConsoleBtn?.addEventListener('click', () => {
       errorLogEntries.length = 0;
       dom.errorConsoleBtn.textContent = 'Console (0)';
@@ -2393,6 +2708,14 @@ function initUI() {
       if (dom.errorConsoleList) {
         dom.errorConsoleList.innerHTML = '<div class="mono-hint">Console cleared.</div>';
       }
+    });
+  }
+
+  if (dom.viewerRatioSelect) {
+    dom.viewerRatioSelect.addEventListener('change', () => {
+      state.viewerRatio = dom.viewerRatioSelect.value || 'auto';
+      syncCanvasSizes();
+      showBanner(`Viewer Output Ratio: ${state.viewerRatio.toUpperCase()}`);
     });
   }
 
@@ -3449,8 +3772,9 @@ function initUI() {
   // Also pre-load last uploaded 3D .OBJ/.GLB asset if active or saved in IndexedDB
   loadPersistedMedia('active_3d_file').then(async (saved3d) => {
     if (saved3d && saved3d.file && (state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__')) {
-      await handleObjFile(saved3d.file, { silent: true, skipPersist: true });
+      await handleObjFile(saved3d.file, { silent: true, skipPersist: true, skipLibrarySave: true });
     }
+    await refresh3dLibraryUi();
   });
 }
 
@@ -3740,6 +4064,9 @@ function frame(nowMs) {
       dom.midMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.mid)).toFixed(3)})`;
       dom.highMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.high)).toFixed(3)})`;
       drawMiniXyPreview(latestAudio);
+      if (eqSpecCtx && document.querySelector('.tab-pane[data-pane="sound"]')?.classList.contains('active')) {
+        drawEqSpectrumVisualizer(latestAudio, runtimeState);
+      }
     }
     const transport = audioEngine.getTransportState();
     if (transport && transport.duration > 0) {

@@ -14,8 +14,8 @@ test('ScopePresetStore manages factory presets, custom patches, hotkeys, and JSO
   assert.ok(FACTORY_PRESETS.length >= 7);
   const store = new ScopePresetStore(createMockStorage());
 
-  const f1 = store.getByHotkey('1');
-  assert.equal(f1.id, FACTORY_PRESETS[0].id);
+  // Factory presets should not claim numeric hotkeys so User Patches never clash
+  assert.equal(store.getByHotkey('1'), null);
 
   const saved = store.saveUserPreset('Acid Shred', { renderMode: 'points', monochrome: true, speakerVolume: 0.25, speakerMuted: true }, '9');
   assert.ok(saved.id.startsWith('user-'));
