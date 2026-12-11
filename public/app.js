@@ -571,6 +571,22 @@ function syncAllControlsFromState() {
   renderFactoryPresetList();
 }
 
+let desktopHydrated = !window.crtDesktop?.loadConfig;
+
+function saveDesktopConfig() {
+  if (!window.crtDesktop?.saveConfig || !desktopHydrated) return;
+  try {
+    window.crtDesktop.saveConfig({
+      userPresets: presetStore.userPresets,
+      defaultPresetId: presetStore.getDefaultPresetId(),
+      modLinks: modulator.exportLinksMap(),
+      midiMappings: midi.mappings
+    });
+  } catch {
+    // Ignore desktop config write failure
+  }
+}
+
 function applyPreset(preset, { silent = false } = {}) {
   if (!preset) return;
   const s = preset.settings || {};
@@ -636,6 +652,7 @@ function renderFactoryPresetList() {
     defBtn.addEventListener('click', () => {
       const nextId = isDef ? '' : preset.id;
       presetStore.setDefaultPresetId(nextId);
+      saveDesktopConfig();
       renderFactoryPresetList();
       renderUserPresetList();
       showBanner(nextId ? `Startup Default Preset: ${preset.name}` : 'Cleared Startup Default Preset');
@@ -679,6 +696,7 @@ function renderUserPresetList() {
     defBtn.addEventListener('click', () => {
       const nextId = isDef ? '' : preset.id;
       presetStore.setDefaultPresetId(nextId);
+      saveDesktopConfig();
       renderFactoryPresetList();
       renderUserPresetList();
       showBanner(nextId ? `Startup Default Preset: ${preset.name}` : 'Cleared Startup Default Preset');
@@ -691,6 +709,7 @@ function renderUserPresetList() {
     keySel.value = preset.hotkey || '';
     keySel.addEventListener('change', () => {
       presetStore.assignHotkey(preset.id, keySel.value);
+      saveDesktopConfig();
       renderUserPresetList();
     });
 
@@ -702,6 +721,7 @@ function renderUserPresetList() {
     updateBtn.addEventListener('click', () => {
       const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
       presetStore.saveUserPreset(preset.name, state, preset.hotkey || '', links);
+      saveDesktopConfig();
       renderUserPresetList();
       showBanner(`Updated Patch: ${preset.name}`);
     });
@@ -712,6 +732,7 @@ function renderUserPresetList() {
     delBtn.textContent = 'Del';
     delBtn.addEventListener('click', () => {
       presetStore.deleteUserPreset(preset.id);
+      saveDesktopConfig();
       renderUserPresetList();
       renderFactoryPresetList();
     });
@@ -1030,6 +1051,7 @@ function refreshModulationBadges() {
 
   // Update Active Links Summary card in Face & Body tab
   dom.activeLinksSummary.innerHTML = '';
+  saveDesktopConfig();
   const entries = Object.entries(modulator.links);
   if (entries.length === 0) {
     const empty = document.createElement('div');
@@ -1608,6 +1630,7 @@ function initUI() {
     const hotkey = dom.presetHotkeyInput?.value || '';
     const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
     presetStore.saveUserPreset(name, state, hotkey, links);
+    saveDesktopConfig();
     dom.presetNameInput.value = '';
     if (dom.presetHotkeyInput) dom.presetHotkeyInput.value = '';
     renderUserPresetList();
@@ -1633,6 +1656,7 @@ function initUI() {
     try {
       const text = await file.text();
       const count = presetStore.importJson(text);
+      saveDesktopConfig();
       renderUserPresetList();
       showBanner(`Imported ${count} Patch(es)`);
     } catch (err) {
@@ -1752,6 +1776,7 @@ function initUI() {
   };
   midi.onStatusChange = refreshMidiUi;
   midi.onLearnBound = ({ label, midiKey }) => {
+    saveDesktopConfig();
     showBanner(`MIDI Bound: ${midiKey.toUpperCase()} -> ${label}`);
   };
   midi.onParamChange = (paramKey, normValue) => {
@@ -1785,6 +1810,7 @@ function initUI() {
   if (dom.clearMidiMapBtn) {
     dom.clearMidiMapBtn.addEventListener('click', () => {
       midi.clearAll();
+      saveDesktopConfig();
       showBanner('Cleared all MIDI controller bindings');
     });
   }
@@ -2208,6 +2234,48 @@ function initUI() {
   const startupPreset = presetStore.resolveDefaultPreset();
   if (startupPreset) {
     applyPreset(startupPreset, { silent: true });
+  }
+
+  // Hydrate persistent desktop config from disk (survives port/cache changes across .bat launches)
+  if (window.crtDesktop?.loadConfig) {
+    window.crtDesktop.loadConfig().then((cfg) => {
+      desktopHydrated = true;
+      if (!cfg || typeof cfg !== 'object') {
+        if (presetStore.userPresets.length > 0 || presetStore.getDefaultPresetId()) {
+          saveDesktopConfig();
+        }
+        return;
+      }
+      if (Array.isArray(cfg.userPresets) && cfg.userPresets.length > 0) {
+        const existingNames = new Set(presetStore.userPresets.map((p) => p.name.toLowerCase()));
+        let added = false;
+        for (const p of cfg.userPresets) {
+          if (p && p.name && !existingNames.has(p.name.toLowerCase())) {
+            presetStore.userPresets.push(p);
+            added = true;
+          }
+        }
+        if (added) presetStore.persist();
+      }
+      if (cfg.midiMappings && typeof cfg.midiMappings === 'object' && Object.keys(midi.mappings).length === 0) {
+        midi.mappings = cfg.midiMappings;
+        midi.persist();
+        refreshMidiUi(midi.getStatusSummary());
+      }
+      if (cfg.modLinks && typeof cfg.modLinks === 'object' && Object.keys(modulator.links).length === 0) {
+        modulator.setLinksMap(cfg.modLinks);
+        refreshModulationBadges();
+      }
+      if (cfg.defaultPresetId && !presetStore.getDefaultPresetId()) {
+        presetStore.setDefaultPresetId(cfg.defaultPresetId);
+      }
+      renderFactoryPresetList();
+      renderUserPresetList();
+      const diskStartup = presetStore.resolveDefaultPreset();
+      if (diskStartup && state.activePresetId !== diskStartup.id) {
+        applyPreset(diskStartup, { silent: true });
+      }
+    }).catch(() => {});
   }
 
   // Automatically restore user's previously saved audio file from IndexedDB paused (ready on Play click)

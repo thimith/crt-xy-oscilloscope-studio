@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('crtDesktop', {
   isElectron: true,
   getInfo: () => ipcRenderer.invoke('desktop:getInfo'),
   getMetrics: () => ipcRenderer.invoke('desktop:getMetrics'),
+  loadConfig: () => ipcRenderer.invoke('desktop:loadConfig'),
+  saveConfig: (cfg) => ipcRenderer.invoke('desktop:saveConfig', cfg),
   checkUpdates: () => ipcRenderer.invoke('desktop:checkUpdates'),
   installUpdate: () => ipcRenderer.invoke('desktop:installUpdate'),
   reloadApp: () => ipcRenderer.invoke('desktop:reloadApp'),

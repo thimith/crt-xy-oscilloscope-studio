@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +95,8 @@ function attachWindowOpenPolicy(win) {
 }
 
 async function createStudioWindow() {
-  const portPref = Number(process.env.PORT || 4174);
+  const isSmoke = process.argv.includes('--smoke-test');
+  const portPref = isSmoke ? 0 : Number(process.env.ELECTRON_PORT || 4175);
   serverHandle = await startScopeServer({ port: portPref, host: '127.0.0.1' });
 
   configurePermissions();
@@ -184,6 +186,28 @@ ipcMain.handle('desktop:getMetrics', () => {
     appCpuPercent: Math.round(appCpu * 10) / 10,
     gpuProcPercent: Math.round(gpuCpu * 10) / 10
   };
+});
+
+ipcMain.handle('desktop:loadConfig', async () => {
+  const cfgPath = path.join(app.getPath('userData'), 'vj-studio-config.json');
+  try {
+    const raw = await fs.readFile(cfgPath, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('desktop:saveConfig', async (_ev, cfg) => {
+  const userDir = app.getPath('userData');
+  const cfgPath = path.join(userDir, 'vj-studio-config.json');
+  try {
+    await fs.mkdir(userDir, { recursive: true });
+    await fs.writeFile(cfgPath, JSON.stringify(cfg || {}, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle('desktop:checkUpdates', async () => {
