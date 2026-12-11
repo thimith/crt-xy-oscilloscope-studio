@@ -119,6 +119,16 @@ async function createStudioWindow() {
   });
 
   attachWindowOpenPolicy(mainWindow);
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    const isDevToolsShortcut =
+      input.type === 'keyDown' &&
+      (input.key === 'F12' || ((input.control || input.meta) && input.shift && input.key.toUpperCase() === 'I'));
+    if (isDevToolsShortcut) {
+      event.preventDefault();
+      if (mainWindow.webContents.isDevToolsOpened()) mainWindow.webContents.closeDevTools();
+      else mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+  });
   await mainWindow.loadURL(serverHandle.url);
 
   updaterApi = await initDesktopUpdater(

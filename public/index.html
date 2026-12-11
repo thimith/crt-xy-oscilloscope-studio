@@ -74,10 +74,25 @@
           <span id="gpuReadout" class="stat-pill gpu-pill" title="Hardware WebGL2 GPU Renderer">GPU: ...</span>
           <span id="vertexReadout" class="stat-pill">0 PTS</span>
           <span id="fpsReadout" class="stat-pill">-- FPS</span>
-          <button id="pauseScopeBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Pause CRT rendering to save GPU">Pause</button>
+          <button id="topAudioPlayBtn" class="btn btn-secondary btn-xs" type="button" title="Play or Pause Audio">▶ Play</button>
+          <button id="pauseScopeBtn" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="Pause CRT rendering to save GPU">Pause Viewer</button>
+          <button id="errorConsoleBtn" class="btn btn-secondary btn-xs" type="button" title="Open Error &amp; Diagnostic Console (F12 in Desktop App for DevTools)">Console (0)</button>
           <button id="toggleRackBtn" class="btn btn-secondary btn-xs" type="button" title="Collapse or expand right control rack">Hide Rack</button>
         </div>
       </header>
+
+      <div id="errorConsoleDrawer" class="error-console-drawer hidden" role="region" aria-label="Diagnostic &amp; Error Console">
+        <div class="error-console-head">
+          <span>DIAGNOSTIC &amp; ERROR CONSOLE (Press F12 / Ctrl+Shift+I for full DevTools)</span>
+          <div class="row-actions">
+            <button id="clearErrorConsoleBtn" class="btn btn-secondary btn-xs" type="button">Clear</button>
+            <button id="closeErrorConsoleBtn" class="btn btn-secondary btn-xs" type="button">×</button>
+          </div>
+        </div>
+        <div id="errorConsoleList" class="error-console-list">
+          <div class="mono-hint">No errors logged yet.</div>
+        </div>
+      </div>
 
       <main class="workspace" id="mainWorkspace">
         <!-- LEFT: CRT BEZEL & PHOSPHOR VIEWPORT -->
@@ -94,7 +109,6 @@
           </div>
 
           <div class="quick-bar">
-            <div class="preset-hotkey-bar" id="quickPresetBar" aria-label="Quick Presets"></div>
             <div class="quick-actions">
               <button id="randomGnarlyBtn" class="btn btn-accent" type="button" title="Randomize Distortions &amp; Math">
                 Randomize Gnarly

@@ -343,6 +343,7 @@ export class ScopePresetStore {
     delete rawCopy.uploadedImage;
     delete rawCopy.uploadedObj;
     delete rawCopy.uploadedGlb;
+    delete rawCopy.uploaded3dFile;
     const clone = JSON.parse(JSON.stringify(rawCopy));
     const linksClone = modLinks ? JSON.parse(JSON.stringify(modLinks)) : null;
     const idx = this.userPresets.findIndex((p) => p.name.toLowerCase() === cleanName.toLowerCase());

@@ -26,8 +26,8 @@ function openMediaDb() {
   });
 }
 
-export async function savePersistedAudioFile(file) {
-  if (!file) return false;
+export async function savePersistedMedia(key, file) {
+  if (!key || !file) return false;
   const db = await openMediaDb();
   if (!db) return false;
   return new Promise((resolve) => {
@@ -36,10 +36,10 @@ export async function savePersistedAudioFile(file) {
       const store = tx.objectStore(STORE_NAME);
       store.put({
         blob: file,
-        name: file.name || 'Saved Audio Track',
-        type: file.type || 'audio/wav',
+        name: file.name || 'Saved Media',
+        type: file.type || 'application/octet-stream',
         savedAt: Date.now()
-      }, AUDIO_KEY);
+      }, key);
       tx.oncomplete = () => {
         db.close();
         resolve(true);
@@ -55,14 +55,15 @@ export async function savePersistedAudioFile(file) {
   });
 }
 
-export async function loadPersistedAudioFile() {
+export async function loadPersistedMedia(key) {
+  if (!key) return null;
   const db = await openMediaDb();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(AUDIO_KEY);
+      const req = store.get(key);
       req.onsuccess = () => {
         const val = req.result;
         db.close();
@@ -70,21 +71,20 @@ export async function loadPersistedAudioFile() {
           resolve(null);
           return;
         }
-        // Reconstruct File cleanly when supported so file.name works everywhere
         let fileObj = val.blob;
         if (typeof File !== 'undefined' && !(val.blob instanceof File)) {
           try {
-            fileObj = new File([val.blob], val.name || 'Saved Audio Track', {
-              type: val.type || val.blob.type || 'audio/wav'
+            fileObj = new File([val.blob], val.name || 'Saved Media', {
+              type: val.type || val.blob.type || 'application/octet-stream'
             });
           } catch {
             fileObj = val.blob;
-            fileObj.name = val.name || 'Saved Audio Track';
+            fileObj.name = val.name || 'Saved Media';
           }
         }
         resolve({
           file: fileObj,
-          name: val.name || fileObj.name || 'Saved Audio Track'
+          name: val.name || fileObj.name || 'Saved Media'
         });
       };
       req.onerror = () => {
@@ -98,13 +98,14 @@ export async function loadPersistedAudioFile() {
   });
 }
 
-export async function clearPersistedAudioFile() {
+export async function clearPersistedMedia(key) {
+  if (!key) return false;
   const db = await openMediaDb();
   if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(AUDIO_KEY);
+      tx.objectStore(STORE_NAME).delete(key);
       tx.oncomplete = () => {
         db.close();
         resolve(true);
@@ -118,4 +119,16 @@ export async function clearPersistedAudioFile() {
       resolve(false);
     }
   });
+}
+
+export async function savePersistedAudioFile(file) {
+  return savePersistedMedia(AUDIO_KEY, file);
+}
+
+export async function loadPersistedAudioFile() {
+  return loadPersistedMedia(AUDIO_KEY);
+}
+
+export async function clearPersistedAudioFile() {
+  return clearPersistedMedia(AUDIO_KEY);
 }

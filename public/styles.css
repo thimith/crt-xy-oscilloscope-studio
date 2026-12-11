@@ -732,6 +732,53 @@ body {
   line-height: 1.4;
 }
 
+.error-console-drawer {
+  background: #10141c;
+  border: 1px solid rgba(255, 84, 112, 0.45);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.error-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ff99aa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.error-console-list {
+  max-height: 130px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.error-console-row {
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(255, 45, 85, 0.1);
+  border: 1px solid rgba(255, 70, 100, 0.28);
+  color: #ffc8d1;
+  word-break: break-word;
+}
+
+.error-console-row.is-warn {
+  background: rgba(255, 175, 45, 0.1);
+  border-color: rgba(255, 175, 45, 0.3);
+  color: #ffe2a8;
+}
+
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;

@@ -44,7 +44,14 @@ import { FACTORY_PRESETS, ScopePresetStore } from './presets.js';
 import { FACE_BODY_CHANNELS, TRACKING_CATEGORIES, FaceBodyTracker, resolveTrackingChannel } from './faceBodyTracker.js';
 import { ParamModulator } from './paramModulator.js';
 import { MidiController } from './midiController.js';
-import { savePersistedAudioFile, loadPersistedAudioFile, clearPersistedAudioFile } from './mediaPersistence.js';
+import {
+  savePersistedAudioFile,
+  loadPersistedAudioFile,
+  clearPersistedAudioFile,
+  savePersistedMedia,
+  loadPersistedMedia,
+  clearPersistedMedia
+} from './mediaPersistence.js';
 
 const MAX_BUFFER_VERTS = 65536;
 
@@ -53,6 +60,7 @@ const state = {
   uploadedImage: null, // { width, height, rgba, name }
   uploadedObj: null,   // { mesh, name }
   uploadedGlb: null,   // { scene, name }
+  uploaded3dFile: null, // File / Blob handle for IndexedDB persistence across presets
   glbClipIdx: 0,
   glbAnimPlaying: true,
   glbSpeed: 1.0,
@@ -230,7 +238,13 @@ const dom = {
   bgVideoMirrorToggle: document.getElementById('bgVideoMirrorToggle'),
   cpuReadout: document.getElementById('cpuReadout'),
   gpuReadout: document.getElementById('gpuReadout'),
+  topAudioPlayBtn: document.getElementById('topAudioPlayBtn'),
   pauseScopeBtn: document.getElementById('pauseScopeBtn'),
+  errorConsoleBtn: document.getElementById('errorConsoleBtn'),
+  errorConsoleDrawer: document.getElementById('errorConsoleDrawer'),
+  errorConsoleList: document.getElementById('errorConsoleList'),
+  clearErrorConsoleBtn: document.getElementById('clearErrorConsoleBtn'),
+  closeErrorConsoleBtn: document.getElementById('closeErrorConsoleBtn'),
   toggleRackBtn: document.getElementById('toggleRackBtn'),
   mainWorkspace: document.getElementById('mainWorkspace'),
   rackResizer: document.getElementById('rackResizer'),
@@ -362,6 +376,47 @@ function showBanner(msg, ms = 2600) {
   clearTimeout(bannerTimer);
   bannerTimer = setTimeout(() => dom.bannerMsg.classList.add('hidden'), ms);
 }
+
+const errorLogEntries = [];
+function logConsoleEntry(level, source, detail) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  const text = `[${ts}] [${source}] ${String(detail || '').trim()}`;
+  errorLogEntries.push({ level, text });
+  if (errorLogEntries.length > 80) errorLogEntries.shift();
+
+  if (dom.errorConsoleBtn) {
+    const errCount = errorLogEntries.filter((e) => e.level === 'error').length;
+    dom.errorConsoleBtn.textContent = errCount > 0 ? `Errors (${errCount})` : `Console (${errorLogEntries.length})`;
+    dom.errorConsoleBtn.classList.toggle('btn-danger-off', errCount > 0);
+  }
+  if (dom.errorConsoleList) {
+    dom.errorConsoleList.innerHTML = '';
+    for (let i = errorLogEntries.length - 1; i >= 0; i -= 1) {
+      const entry = errorLogEntries[i];
+      const div = document.createElement('div');
+      div.className = `error-console-row${entry.level === 'warn' ? ' is-warn' : ''}`;
+      div.textContent = entry.text;
+      dom.errorConsoleList.appendChild(div);
+    }
+  }
+}
+
+window.addEventListener('error', (e) => {
+  logConsoleEntry('error', 'Runtime', e.message || 'Uncaught runtime error');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  logConsoleEntry('error', 'Promise', e.reason?.message || String(e.reason || 'Unhandled rejection'));
+});
+const _origConsoleError = console.error.bind(console);
+console.error = (...args) => {
+  _origConsoleError(...args);
+  logConsoleEntry('error', 'console.error', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+};
+const _origConsoleWarn = console.warn.bind(console);
+console.warn = (...args) => {
+  _origConsoleWarn(...args);
+  logConsoleEntry('warn', 'console.warn', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+};
 
 function populateSelect(selectEl, items, value) {
   selectEl.innerHTML = '';
@@ -694,18 +749,20 @@ function applyPreset(preset, { silent = false } = {}) {
   const preserveExternalAudio = audioEngine.hasLoadedFile() || state.audioSource !== 'synth';
   const audioLockKeys = new Set(['audioSource', 'synthMode', 'ratioId', 'baseFreq', 'fmAmount', 'bpm', 'drive', 'inputGain']);
   const volumeLockKeys = new Set(['speakerVolume', 'speakerMuted']);
+  const incomingIsCustom3D = s.targetId === '__uploaded_glb__' || s.targetId === '__uploaded_obj__' || Boolean(s.uploaded3dMeta);
 
   for (const [key, val] of Object.entries(s)) {
     if (key in state && val !== undefined) {
       if (volumeLockKeys.has(key)) {
         continue;
       }
-      // Preserve active custom uploaded image, 3D OBJ, or animated GLB unless preset overrides
+      // Preserve active uploaded image ONLY when switching generic 2D/synth patches; allow explicit 3D targets & custom 3D patches
       if (
         key === 'targetId' &&
-        ((state.uploadedImage && state.targetId === '__uploaded__') ||
-          (state.uploadedObj && state.targetId === '__uploaded_obj__') ||
-          (state.uploadedGlb && state.targetId === '__uploaded_glb__'))
+        !incomingIsCustom3D &&
+        !String(val).startsWith('obj-') &&
+        state.uploadedImage &&
+        state.targetId === '__uploaded__'
       ) {
         continue;
       }
@@ -723,11 +780,43 @@ function applyPreset(preset, { silent = false } = {}) {
   state.activePresetId = preset.id;
   attachShiftPrecisionSliders(document);
   syncAllControlsFromState();
+  syncGlbAnimationControls();
   rebuildTargetGeometry();
+  redrawGraticule();
+
+  // If this preset references a custom uploaded .OBJ / .GLB file, restore its binary blob automatically from IndexedDB
+  if (incomingIsCustom3D) {
+    const meta = s.uploaded3dMeta;
+    const expectedName = meta?.fileName || '';
+    const alreadyReady =
+      (s.targetId === '__uploaded_glb__' && state.uploadedGlb && (!expectedName || state.uploadedGlb.name === expectedName)) ||
+      (s.targetId === '__uploaded_obj__' && state.uploadedObj && (!expectedName || state.uploadedObj.name === expectedName));
+
+    if (!alreadyReady) {
+      const lookupKeys = [meta?.mediaKey, `preset_3d_${preset.id}`, 'active_3d_file'].filter(Boolean);
+      (async () => {
+        let restored = null;
+        for (const k of lookupKeys) {
+          restored = await loadPersistedMedia(k);
+          if (restored?.file) break;
+        }
+        if (restored?.file) {
+          await handleObjFile(restored.file, { silent: true, skipPersist: true });
+          showBanner(`Loaded 3D Preset: ${preset.name} (${restored.name})`);
+        } else {
+          const msg = `Preset "${preset.name}" needs 3D file "${expectedName || s.targetId}" (not in local storage — click Load 3D .OBJ/.GLB to attach).`;
+          logConsoleEntry('error', '3D Preset', msg);
+          showBanner(msg, 5200);
+        }
+      })();
+    }
+  }
+
   if (!silent) showBanner(`Loaded Patch: ${preset.name}`);
 }
 
 function renderQuickPresetButtons() {
+  if (!dom.quickPresetBar) return;
   dom.quickPresetBar.innerHTML = '';
   for (const preset of FACTORY_PRESETS) {
     const btn = document.createElement('button');
@@ -867,7 +956,13 @@ function renderUserPresetList() {
       });
       if (!ok) return;
       const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
-      presetStore.saveUserPreset(preset.name, state, preset.hotkey || '', links);
+      const settingsCopy = { ...state };
+      if ((state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__') && state.uploaded3dFile) {
+        const mediaKey = `preset_3d_${preset.id}`;
+        await savePersistedMedia(mediaKey, state.uploaded3dFile);
+        settingsCopy.uploaded3dMeta = { mediaKey, fileName: state.uploaded3dFile.name, targetId: state.targetId };
+      }
+      presetStore.saveUserPreset(preset.name, settingsCopy, preset.hotkey || '', links);
       saveDesktopConfig();
       renderUserPresetList();
       showBanner(`Updated Patch: ${preset.name}`);
@@ -886,6 +981,7 @@ function renderUserPresetList() {
       });
       if (!ok) return;
       presetStore.deleteUserPreset(preset.id);
+      clearPersistedMedia(`preset_3d_${preset.id}`);
       saveDesktopConfig();
       renderUserPresetList();
       renderFactoryPresetList();
@@ -949,7 +1045,7 @@ function syncGlbAnimationControls() {
   }
 }
 
-async function handleObjFile(file) {
+async function handleObjFile(file, { silent = false, skipPersist = false } = {}) {
   if (!file) return;
   const name = file.name || 'model';
   if (/\.(glb|gltf)$/i.test(name)) {
@@ -957,6 +1053,8 @@ async function handleObjFile(file) {
       const data = /\.gltf$/i.test(name) ? await file.text() : await file.arrayBuffer();
       const scene = parseGlbScene(data);
       state.uploadedGlb = { scene, name };
+      state.uploaded3dFile = file;
+      if (!skipPersist) savePersistedMedia('active_3d_file', file);
       state.glbClipIdx = 0;
       state.glbAnimPlaying = true;
       glbAnimPhaseSec = 0;
@@ -975,9 +1073,11 @@ async function handleObjFile(file) {
       syncGlbAnimationControls();
       rebuildTargetGeometry();
       redrawGraticule();
-      showBanner(`GLB 3D Mapped: ${name}${animNote}`);
+      if (!silent) showBanner(`GLB 3D Mapped: ${name}${animNote}`);
     } catch (err) {
-      showBanner(err?.message || '3D .GLB parse failed', 4000);
+      const msg = err?.message || '3D .GLB parse failed';
+      logConsoleEntry('error', 'GLB Load', msg);
+      showBanner(msg, 4500);
     }
     return;
   }
@@ -985,6 +1085,8 @@ async function handleObjFile(file) {
     const text = await file.text();
     const mesh = parseObjText(text);
     state.uploadedObj = { mesh, name };
+    state.uploaded3dFile = file;
+    if (!skipPersist) savePersistedMedia('active_3d_file', file);
     if (!dom.targetSelect.querySelector('option[value="__uploaded_obj__"]')) {
       const opt = document.createElement('option');
       opt.value = '__uploaded_obj__';
@@ -999,9 +1101,11 @@ async function handleObjFile(file) {
     syncGlbAnimationControls();
     rebuildTargetGeometry();
     redrawGraticule();
-    showBanner(`3D Mesh Mapped: ${state.uploadedObj.name}`);
+    if (!silent) showBanner(`3D Mesh Mapped: ${state.uploadedObj.name}`);
   } catch (err) {
-    showBanner(err?.message || '3D .OBJ parse failed');
+    const msg = err?.message || '3D .OBJ parse failed';
+    logConsoleEntry('error', 'OBJ Load', msg);
+    showBanner(msg, 4000);
   }
 }
 
@@ -2205,6 +2309,48 @@ function initUI() {
     });
   }
 
+  const updateTopPlayButton = () => {
+    if (!dom.topAudioPlayBtn) return;
+    const tr = audioEngine.getTransportState();
+    const isPlaying =
+      state.audioSource === 'file'
+        ? Boolean(tr?.playing)
+        : state.audioSource === 'synth'
+          ? Boolean(state.synthSpeakerOn)
+          : true;
+    dom.topAudioPlayBtn.textContent = isPlaying ? '⏸ Audio' : '▶ Play';
+    dom.topAudioPlayBtn.classList.toggle('btn-accent', isPlaying);
+  };
+  if (dom.topAudioPlayBtn) {
+    dom.topAudioPlayBtn.addEventListener('click', async () => {
+      if (audioEngine.fileAudioEl) {
+        audioEngine.toggleFilePlayback();
+      } else if (audioEngine.hasLoadedFile()) {
+        await switchAudioSource('file', { autoplay: true });
+      } else if (dom.synthAudioQuickBtn) {
+        dom.synthAudioQuickBtn.click();
+      }
+      updateTopPlayButton();
+    });
+  }
+
+  if (dom.errorConsoleBtn && dom.errorConsoleDrawer) {
+    dom.errorConsoleBtn.addEventListener('click', () => {
+      dom.errorConsoleDrawer.classList.toggle('hidden');
+    });
+    dom.closeErrorConsoleBtn?.addEventListener('click', () => {
+      dom.errorConsoleDrawer.classList.add('hidden');
+    });
+    dom.clearErrorConsoleBtn?.addEventListener('click', () => {
+      errorLogEntries.length = 0;
+      dom.errorConsoleBtn.textContent = 'Console (0)';
+      dom.errorConsoleBtn.classList.remove('btn-danger-off');
+      if (dom.errorConsoleList) {
+        dom.errorConsoleList.innerHTML = '<div class="mono-hint">Console cleared.</div>';
+      }
+    });
+  }
+
   // Top-Bar Background Webcam Feed + Soft Edge Blend Controls
   const updateBgVideoUi = () => {
     const on = Boolean(state.bgVideoEnabled);
@@ -2457,7 +2603,14 @@ function initUI() {
     }
     const hotkey = dom.presetHotkeyInput?.value || '';
     const links = dom.presetIncludeLinksToggle?.checked ? modulator.exportLinksMap() : null;
-    presetStore.saveUserPreset(name, state, hotkey, links);
+    const settingsCopy = { ...state };
+    const saved = presetStore.saveUserPreset(name, settingsCopy, hotkey, links);
+    if (saved && (state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__') && state.uploaded3dFile) {
+      const mediaKey = `preset_3d_${saved.id}`;
+      await savePersistedMedia(mediaKey, state.uploaded3dFile);
+      saved.settings.uploaded3dMeta = { mediaKey, fileName: state.uploaded3dFile.name, targetId: state.targetId };
+      presetStore.persist();
+    }
     saveDesktopConfig();
     dom.presetNameInput.value = '';
     if (dom.presetHotkeyInput) dom.presetHotkeyInput.value = '';
@@ -3248,6 +3401,12 @@ function initUI() {
       showBanner(`Track Ready (Paused): ${saved.name}`);
     }
   });
+  // Also pre-load last uploaded 3D .OBJ/.GLB asset if active or saved in IndexedDB
+  loadPersistedMedia('active_3d_file').then(async (saved3d) => {
+    if (saved3d && saved3d.file && (state.targetId === '__uploaded_glb__' || state.targetId === '__uploaded_obj__')) {
+      await handleObjFile(saved3d.file, { silent: true, skipPersist: true });
+    }
+  });
 }
 
 function computeZeroTickPct(el) {
@@ -3540,6 +3699,19 @@ function frame(nowMs) {
     const transport = audioEngine.getTransportState();
     if (transport && transport.duration > 0) {
       dom.audioScrubSlider.value = String(transport.currentTime / transport.duration);
+    }
+    if (dom.topAudioPlayBtn) {
+      const isPlaying =
+        state.audioSource === 'file'
+          ? Boolean(transport?.playing)
+          : state.audioSource === 'synth'
+            ? Boolean(state.synthSpeakerOn)
+            : true;
+      const nextText = isPlaying ? '⏸ Audio' : '▶ Play';
+      if (dom.topAudioPlayBtn.textContent !== nextText) {
+        dom.topAudioPlayBtn.textContent = nextText;
+        dom.topAudioPlayBtn.classList.toggle('btn-accent', isPlaying);
+      }
     }
     if (lastVertexCount !== lastVertexUi) {
       lastVertexUi = lastVertexCount;
