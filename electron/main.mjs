@@ -3,7 +3,7 @@ import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, Menu, screen, session } from 'electron';
+import { app, BrowserWindow, desktopCapturer, ipcMain, Menu, screen, session } from 'electron';
 import { startScopeServer } from '../server.mjs';
 import { initDesktopUpdater } from './updater.mjs';
 
@@ -44,6 +44,22 @@ function configurePermissions() {
     const allowed = ['media', 'midi', 'midiSysex', 'fullscreen'];
     return allowed.includes(permission);
   });
+  if (typeof ses.setDisplayMediaRequestHandler === 'function') {
+    ses.setDisplayMediaRequestHandler(
+      async (_request, callback) => {
+        try {
+          const sources = await desktopCapturer.getSources({ types: ['screen'] });
+          callback({
+            video: sources[0],
+            audio: process.platform === 'win32' ? 'loopback' : undefined
+          });
+        } catch {
+          callback(process.platform === 'win32' ? { audio: 'loopback' } : null);
+        }
+      },
+      process.platform === 'darwin' ? { useSystemPicker: true } : undefined
+    );
+  }
 }
 
 function attachWindowOpenPolicy(win) {
@@ -161,10 +177,24 @@ async function createStudioWindow() {
   );
 
   if (process.argv.includes('--smoke-test')) {
-    const ok = await mainWindow.webContents.executeJavaScript(
-      'Boolean(window.crtDesktop?.isElectron && document.getElementById("scopeCanvas") && document.getElementById("projectorOutBtn") && document.getElementById("midiLearnBtn"))'
-    );
-    console.log(`ELECTRON_SMOKE_OK=${ok} URL=${serverHandle.url}`);
+    const res = await mainWindow.webContents.executeJavaScript(`(async () => {
+      const uiOk = Boolean(window.crtDesktop?.isElectron && document.getElementById("scopeCanvas") && document.getElementById("projectorOutBtn") && document.getElementById("midiLearnBtn"));
+      const sysBtn = document.querySelector('[data-audio-source="system"]');
+      sysBtn?.click();
+      let sysText = "";
+      let sysActive = false;
+      for (let i = 0; i < 20; i += 1) {
+        await new Promise((r) => setTimeout(r, 200));
+        sysActive = Boolean(sysBtn?.classList.contains("active"));
+        sysText = document.getElementById("systemAudioStatus")?.textContent || "";
+        if (sysText.startsWith("LIVE:") || !sysActive) break;
+      }
+      const banner = document.getElementById("bannerMsg")?.textContent || "";
+      document.querySelector('[data-audio-source="synth"]')?.click();
+      return { uiOk, sysActive, sysText, banner };
+    })()`);
+    const ok = Boolean(res?.uiOk && res?.sysActive);
+    console.log(`ELECTRON_SMOKE_OK=${ok} SYS_ACTIVE=${res?.sysActive} SYS_TEXT=${JSON.stringify(res?.sysText)} BANNER=${JSON.stringify(res?.banner)} URL=${serverHandle.url}`);
     if (serverHandle?.server) serverHandle.server.close();
     app.exit(ok ? 0 : 1);
     return;

@@ -216,6 +216,9 @@ const dom = {
   audioScrubSlider: document.getElementById('audioScrubSlider'),
   audioDeviceSelect: document.getElementById('audioDeviceSelect'),
   reconnectAudioBtn: document.getElementById('reconnectAudioBtn'),
+  audioSystemControls: document.getElementById('audioSystemControls'),
+  systemAudioStatus: document.getElementById('systemAudioStatus'),
+  reconnectSystemAudioBtn: document.getElementById('reconnectSystemAudioBtn'),
 
   synthModeSelect: document.getElementById('synthModeSelect'),
   waveXSelect: document.getElementById('waveXSelect'),
@@ -1755,6 +1758,7 @@ async function switchAudioSource(sourceType, opts = {}) {
   dom.synthControls.classList.remove('hidden');
   dom.audioFileControls.classList.toggle('hidden', sourceType !== 'file');
   dom.audioMicControls.classList.toggle('hidden', sourceType !== 'mic');
+  dom.audioSystemControls?.classList.toggle('hidden', sourceType !== 'system');
 
   if (sourceType === 'mic') {
     await populateAudioDevices();
@@ -1762,7 +1766,8 @@ async function switchAudioSource(sourceType, opts = {}) {
 
   const ok = await audioEngine.start(sourceType, opts);
   if (!ok && audioEngine.error) {
-    showBanner(audioEngine.error, 3400);
+    if (sourceType === 'system') logConsoleEntry('warn', 'System Audio', audioEngine.error);
+    showBanner(audioEngine.error, 4200);
     // Revert pills cleanly to active engine source
     state.audioSource = audioEngine.sourceType;
     for (const btn of dom.audioSourceButtons) {
@@ -1771,9 +1776,14 @@ async function switchAudioSource(sourceType, opts = {}) {
     dom.synthControls.classList.remove('hidden');
     dom.audioFileControls.classList.toggle('hidden', state.audioSource !== 'file');
     dom.audioMicControls.classList.toggle('hidden', state.audioSource !== 'mic');
+    dom.audioSystemControls?.classList.toggle('hidden', state.audioSource !== 'system');
   } else if (sourceType === 'file') {
     dom.audioFileName.textContent = audioEngine.fileName || 'Audio File Ready';
     showBanner(audioEngine.error || `Audio Track Patched: ${audioEngine.fileName}`, 3200);
+  } else if (sourceType === 'system') {
+    const label = audioEngine.systemTrackLabel || 'Windows / Tab Audio';
+    if (dom.systemAudioStatus) dom.systemAudioStatus.textContent = `LIVE: ${label}`;
+    showBanner(`System Audio Live: ${label}`, 3000);
   } else {
     showBanner(`Audio Patched: ${sourceType.toUpperCase()}`);
   }
@@ -3088,6 +3098,9 @@ function initUI() {
   });
   dom.reconnectAudioBtn.addEventListener('click', () => {
     switchAudioSource('mic', { deviceId: dom.audioDeviceSelect.value });
+  });
+  dom.reconnectSystemAudioBtn?.addEventListener('click', () => {
+    switchAudioSource('system');
   });
 
   dom.synthModeSelect.addEventListener('change', () => {

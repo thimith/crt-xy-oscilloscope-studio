@@ -1019,22 +1019,45 @@ export class ScopeAudioEngine {
           this.active = true;
           return false;
         }
-        this.stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { width: { ideal: 1 }, height: { ideal: 1 }, frameRate: { ideal: 1 } },
-          audio: {
-            channelCount: 2,
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false
-          },
-          systemAudio: 'include'
-        });
-        if (this.stream.getAudioTracks().length === 0) {
-          this.error = 'No audio track shared — check "Share tab/system audio".';
+        try {
+          this.stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: { ideal: 16 }, height: { ideal: 16 }, frameRate: { ideal: 1 } },
+            audio: {
+              channelCount: 2,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              suppressLocalAudioPlayback: false
+            },
+            systemAudio: 'include',
+            surfaceSwitching: 'include',
+            monitorTypeSurfaces: 'include',
+            selfBrowserSurface: 'exclude'
+          });
+        } catch (primaryErr) {
+          // Retry with minimal constraints for stricter Electron/OS drivers (unless user cancelled)
+          if (primaryErr?.name === 'NotAllowedError' || primaryErr?.name === 'AbortError') {
+            throw primaryErr;
+          }
+          this.stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true
+          });
+        }
+        const audioTracks = this.stream.getAudioTracks();
+        if (audioTracks.length === 0) {
+          this.error = 'No audio track shared — select a YouTube tab ("Share tab audio") or Screen ("Share system audio").';
           this.teardownAudioGraph();
           this.sourceType = 'synth';
           this.active = true;
           return false;
+        }
+        this.systemTrackLabel = audioTracks[0]?.label || 'Windows / Tab Audio Loopback';
+        // In Electron desktop loopback, stop the dummy screen video track so Windows WASAPI audio runs with zero video capture overhead
+        if (typeof window !== 'undefined' && window.crtDesktop?.isElectron) {
+          for (const vt of this.stream.getVideoTracks()) {
+            try { vt.stop(); } catch {}
+          }
         }
       } else {
         if (!navigator.mediaDevices?.getUserMedia) {
