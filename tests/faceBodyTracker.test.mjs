@@ -7,15 +7,20 @@ import {
   extractTrackingSignals
 } from '../public/faceBodyTracker.js';
 
-test('FACE_BODY_CHANNELS lists head, body, eyes, mouth, wave/LFO, and face movements cleanly', () => {
-  assert.ok(FACE_BODY_CHANNELS.length >= 80);
-  assert.ok(TRACKING_CATEGORIES.length >= 7);
+test('FACE_BODY_CHANNELS lists head, body, eyes, mouth, wave/LFO, audio, and face movements cleanly', () => {
+  assert.ok(FACE_BODY_CHANNELS.length >= 88);
+  assert.ok(TRACKING_CATEGORIES.length >= 8);
   assert.equal(resolveTrackingChannel('jawOpen').category, 'mouth');
   assert.equal(resolveTrackingChannel('leftHandRaise').category, 'body');
   assert.equal(resolveTrackingChannel('headYawLeft').category, 'head');
   assert.equal(resolveTrackingChannel('modLfo1').category, 'wave');
   assert.equal(resolveTrackingChannel('modLfo1').bipolar, true);
   assert.equal(resolveTrackingChannel('modBeatPulse').bipolar, undefined);
+  for (const id of ['modAudioBass', 'modAudioMid', 'modAudioHigh', 'modAudioVolume', 'modAudioKick']) {
+    const ch = resolveTrackingChannel(id);
+    assert.ok(ch, `missing ${id}`);
+    assert.equal(ch.category, 'audio');
+  }
 });
 
 test('extractTrackingSignals maps blendshapes, 4x4 facial matrix head angles, and pose arms accurately', () => {

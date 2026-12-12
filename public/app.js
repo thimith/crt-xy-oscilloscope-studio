@@ -2742,18 +2742,23 @@ function evaluateSynthModWaveValues(timeSec, p = state, kickLevel = 0) {
   };
 }
 
-function updateWaveAndAudioSignals(trackingSignals, nowMs, p, kickLevel) {
+function updateWaveAndAudioSignals(trackingSignals, nowMs, p, audioLevels = {}) {
   const timeSec = nowMs * 0.001;
+  const kickLevel = Math.max(0, Math.min(1, Number(audioLevels.kick) || 0));
   const wv = evaluateSynthModWaveValues(timeSec, p, kickLevel);
   const mapped = {
+    modAudioBass: Math.max(0, Math.min(1, Number(audioLevels.bass) || 0)),
+    modAudioMid: Math.max(0, Math.min(1, Number(audioLevels.mid) || 0)),
+    modAudioHigh: Math.max(0, Math.min(1, Number(audioLevels.high) || 0)),
+    modAudioVolume: Math.max(0, Math.min(1, Number(audioLevels.volume) || 0)),
+    modAudioKick: wv.kick,
     modLfo1: 0.5 + 0.5 * wv.lfo1,
     modLfo2: 0.5 + 0.5 * wv.lfo2,
     modWaveX: 0.5 + 0.5 * wv.wx,
     modWaveY: 0.5 + 0.5 * wv.wy,
     modWaveFold: 0.5 + 0.5 * wv.folded,
     modBeatPulse: wv.beatSaw,
-    modSampleHold: 0.5 + 0.5 * wv.sh,
-    modAudioKick: wv.kick
+    modSampleHold: 0.5 + 0.5 * wv.sh
   };
   for (const [id, val] of Object.entries(mapped)) {
     const ov = tracker.manualOverride?.[id];
@@ -4703,7 +4708,7 @@ if (window.crtDesktop?.getInfo) {
 let lastFaceDomSync = 0;
 let lastHudDomSync = 0;
 let lastVertexUi = -1;
-let prevKickLevel = 0;
+const prevAudioLevels = { bass: 0, mid: 0, high: 0, volume: 0, kick: 0 };
 let beamPhase = 0;
 let glbAnimPhaseSec = 0;
 let prevGridModHash = '';
@@ -4729,7 +4734,7 @@ function frame(nowMs) {
   prevFrameNow = nowMs;
   const timeSec = nowMs * 0.001;
   const trackingSignals = tracker.update(nowMs);
-  updateWaveAndAudioSignals(trackingSignals, nowMs, state, prevKickLevel);
+  updateWaveAndAudioSignals(trackingSignals, nowMs, state, prevAudioLevels);
   if (tracker.cameraRunning || (detachedCamWin && !detachedCamWin.closed)) {
     drawFaceCamPreviewOverlay();
   }
@@ -4857,6 +4862,20 @@ function frame(nowMs) {
     sweepCounter += 1;
   }
 
+  if (latestAudio) {
+    prevAudioLevels.bass = Math.max(0, Math.min(1, Number(latestAudio.bass) || 0));
+    prevAudioLevels.mid = Math.max(0, Math.min(1, Number(latestAudio.mid) || 0));
+    prevAudioLevels.high = Math.max(0, Math.min(1, Number(latestAudio.high) || 0));
+    prevAudioLevels.volume = Math.max(
+      0,
+      Math.min(1, Number(latestAudio.energy ?? (Number(latestAudio.rms) || 0) * 1.45) || 0)
+    );
+    prevAudioLevels.kick = Math.max(
+      0,
+      Math.min(1, Number(latestAudio.transient || latestAudio.kick || latestAudio.bass * 0.85) || 0)
+    );
+  }
+
   // Throttle secondary DOM/2D-canvas HUD updates to ~20Hz so GPU compositor stays layout-free
   if (nowMs - lastHudDomSync >= 50) {
     lastHudDomSync = nowMs;
@@ -4865,7 +4884,6 @@ function frame(nowMs) {
       drawSynthWaveVisualizer(timeSec, runtimeState);
     }
     if (latestAudio) {
-      prevKickLevel = Math.max(0, Math.min(1, latestAudio.transient || latestAudio.bass * 0.85 || 0));
       dom.bassMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.bass)).toFixed(3)})`;
       dom.midMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.mid)).toFixed(3)})`;
       dom.highMeter.style.transform = `scaleX(${Math.max(0, Math.min(1, latestAudio.high)).toFixed(3)})`;
