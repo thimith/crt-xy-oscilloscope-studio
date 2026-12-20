@@ -488,16 +488,18 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 console.error = (...args) => {
   _origConsoleError(...args);
-  const first = args.join(' ');
+  const first = args.map((a) => (a?.message ? a.message : String(a))).join(' ');
   if (!first.startsWith('[CRT-ERR]')) {
-    logConsoleEntry('error', 'console.error', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+    const level = /^INFO:\s*Created TensorFlow Lite/i.test(first) ? 'info' : 'error';
+    logConsoleEntry(level, level === 'info' ? 'MediaPipe' : 'console.error', first);
   }
 };
 console.warn = (...args) => {
   _origConsoleWarn(...args);
-  const first = args.join(' ');
+  const first = args.map((a) => (a?.message ? a.message : String(a))).join(' ');
   if (!first.startsWith('[CRT-WARN]')) {
-    logConsoleEntry('warn', 'console.warn', args.map((a) => (a?.message ? a.message : String(a))).join(' '));
+    const level = /gl_context\.cc:\d+.*OpenGL error checking is disabled/i.test(first) ? 'info' : 'warn';
+    logConsoleEntry(level, level === 'info' ? 'MediaPipe' : 'console.warn', first);
   }
 };
 
@@ -2645,16 +2647,24 @@ function closeSliderContextMenu() {
   contextTarget = null;
 }
 
+const FACE_CAM_PREF_KEY = 'oscilloscope_face_cam_id_v1';
+
 async function populateFaceCameras() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   try {
     const devs = await navigator.mediaDevices.enumerateDevices();
-    const cams = devs.filter((d) => d.kind === 'videoinput');
-    const prev = dom.faceCamSelect.value;
+    const rawCams = devs.filter((d) => d.kind === 'videoinput');
+    const isVirtual = (d) => /snap camera|obs virtual|manycam|youcam|virtual/i.test(d.label || '');
+    const cams = [...rawCams.filter((d) => !isVirtual(d)), ...rawCams.filter((d) => isVirtual(d))];
+    let savedId = '';
+    try {
+      savedId = window.localStorage?.getItem(FACE_CAM_PREF_KEY) || '';
+    } catch {}
+    const prev = dom.faceCamSelect.value || savedId;
     dom.faceCamSelect.innerHTML = '';
     const defOpt = document.createElement('option');
     defOpt.value = '';
-    defOpt.textContent = 'Default Camera';
+    defOpt.textContent = 'Auto (Physical Webcam First)';
     dom.faceCamSelect.appendChild(defOpt);
     for (const c of cams) {
       const opt = document.createElement('option');
@@ -2662,7 +2672,9 @@ async function populateFaceCameras() {
       opt.textContent = c.label || `Camera ${dom.faceCamSelect.length}`;
       dom.faceCamSelect.appendChild(opt);
     }
-    if (prev) dom.faceCamSelect.value = prev;
+    if (prev && Array.from(dom.faceCamSelect.options).some((o) => o.value === prev)) {
+      dom.faceCamSelect.value = prev;
+    }
   } catch {
     // Ignore permission error
   }
@@ -3468,7 +3480,7 @@ function initUI() {
           await populateFaceCameras();
           setCameraRecUi(true);
           dom.faceCamToggleBtn.textContent = 'Stop Camera Tracking';
-          dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS + BG VIDEO';
+          dom.faceCamStatus.textContent = `LIVE (${tracker.activeCameraLabel || 'Webcam'}) · TRACKING + BG VIDEO`;
         } else {
           ok = await tracker.startVideoOnlyFallback(dom.faceCamVideo, dom.faceCamSelect?.value || '');
           if (ok) {
@@ -4381,7 +4393,8 @@ function initUI() {
       await populateFaceCameras();
       setCameraRecUi(true);
       dom.faceCamToggleBtn.textContent = 'Stop Camera Tracking';
-      dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS';
+      const camName = tracker.activeCameraLabel || 'Webcam';
+      dom.faceCamStatus.textContent = `LIVE (${camName}) · TRACKING SIGNALS`;
       if (detachedCamVideo && dom.faceCamVideo.srcObject) {
         detachedCamVideo.srcObject = dom.faceCamVideo.srcObject;
         detachedCamVideo.play?.().catch(() => {});
@@ -4390,21 +4403,24 @@ function initUI() {
         const b = detachedCamWin.document.getElementById('popToggleCamBtn');
         if (b) b.textContent = 'Stop Cam';
       }
-      showBanner('Face, Head & Body Tracking Active');
+      showBanner(`Tracking Active: ${camName}`);
     } else {
       setCameraRecUi(false);
       const reason = tracker.modelError || 'Camera could not be started (check permissions or device in use).';
       dom.faceCamStatus.textContent = `CAM BLOCKED: ${reason}`;
+      logConsoleEntry('error', 'Camera', reason);
       showBanner(reason, 4800);
     }
   });
   dom.faceCamSelect.addEventListener('change', async () => {
+    try { window.localStorage?.setItem(FACE_CAM_PREF_KEY, dom.faceCamSelect.value || ''); } catch {}
     if (!tracker.cameraRunning) return;
     dom.faceCamStatus.textContent = 'SWITCHING CAMERA...';
     const ok = await tracker.startCamera(dom.faceCamVideo, dom.faceCamSelect.value);
     if (ok) {
       setCameraRecUi(true);
-      dom.faceCamStatus.textContent = 'LIVE · TRACKING 76 FACE & BODY SIGNALS';
+      const camName = tracker.activeCameraLabel || 'Webcam';
+      dom.faceCamStatus.textContent = `LIVE (${camName}) · TRACKING SIGNALS`;
       if (detachedCamVideo && dom.faceCamVideo.srcObject) {
         detachedCamVideo.srcObject = dom.faceCamVideo.srcObject;
         detachedCamVideo.play?.().catch(() => {});
@@ -4414,6 +4430,7 @@ function initUI() {
       const reason = tracker.modelError || 'Selected camera could not start.';
       dom.faceCamToggleBtn.textContent = 'Start Camera Tracking';
       dom.faceCamStatus.textContent = `CAM BLOCKED: ${reason}`;
+      logConsoleEntry('error', 'Camera', reason);
       showBanner(reason, 4800);
     }
   });

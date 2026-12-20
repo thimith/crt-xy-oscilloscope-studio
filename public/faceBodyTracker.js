@@ -356,6 +356,8 @@ export class FaceBodyTracker {
     this.prevAnchor = null;
     this.latestFaceLandmarks = null;
     this.latestPoseLandmarks = null;
+    this.latestFaceBlendshapes = null;
+    this.activeCameraLabel = '';
     this.calibration = null;
     this.lastRawPose = null;
   }
@@ -420,11 +422,25 @@ export class FaceBodyTracker {
       return false;
     }
 
-    // Acquire webcam stream first with graceful fallback chain so camera locks/virtual cams work reliably
+    // Acquire webcam stream; when no explicit camera is picked, prefer real hardware cameras over virtual drivers (e.g. Snap Camera / OBS Virtual)
     const attempts = [];
     if (deviceId) {
-      attempts.push({ audio: false, video: { deviceId: { ideal: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } } });
+      attempts.push({ audio: false, video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } } });
       attempts.push({ audio: false, video: { deviceId: { ideal: deviceId } } });
+    } else if (navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter((d) => d.kind === 'videoinput' && d.deviceId);
+        const isVirtual = (d) => /snap camera|obs virtual|manycam|youcam|virtual/i.test(d.label || '');
+        const physical = cams.filter((d) => !isVirtual(d));
+        const virtuals = cams.filter((d) => isVirtual(d));
+        for (const cam of [...physical, ...virtuals]) {
+          attempts.push({ audio: false, video: { deviceId: { exact: cam.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } } });
+        }
+      } catch {
+        // Fallback below
+      }
+      attempts.push({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
     } else {
       attempts.push({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
     }
@@ -492,6 +508,7 @@ export class FaceBodyTracker {
       this.cameraRunning = true;
       this.videoOnlyFallback = false;
       this.lastVideoTime = -1;
+      this.activeCameraLabel = stream.getVideoTracks()[0]?.label || 'Webcam';
       this.modelError = null;
       return true;
     } catch (err) {
@@ -531,6 +548,8 @@ export class FaceBodyTracker {
     }
     this.latestFaceLandmarks = null;
     this.latestPoseLandmarks = null;
+    this.latestFaceBlendshapes = null;
+    this.activeCameraLabel = '';
   }
 
   calibrateZero() {
@@ -573,6 +592,7 @@ export class FaceBodyTracker {
           this.latestFaceLandmarks = faceRes?.faceLandmarks?.[0] || null;
           this.latestPoseLandmarks = poseRes?.landmarks?.[0] || null;
           const blendshapes = faceRes?.faceBlendshapes?.[0]?.categories || null;
+          this.latestFaceBlendshapes = blendshapes;
           const matrix = faceRes?.facialTransformationMatrixes?.[0]?.data || null;
 
           const extracted = extractTrackingSignals({
