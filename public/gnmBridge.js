@@ -43,7 +43,7 @@ export function parseGnmBinaryPacket(buffer, existingTarget = null, latestJumps 
   }
 
   const coords = new Float32Array(buffer, 12, count * 3);
-  const { x, y, z, nx, ny, nz } = target;
+  const { x, y, z, luma, nx, ny, nz } = target;
   for (let i = 0; i < count; i += 1) {
     const o = i * 3;
     const vx = coords[o];
@@ -52,6 +52,9 @@ export function parseGnmBinaryPacket(buffer, existingTarget = null, latestJumps 
     x[i] = vx;
     y[i] = vy;
     z[i] = vz;
+    // Volumetric depth shading so protruding front facial features glow brightest on CRT
+    const depthNorm = Math.max(0, Math.min(1, (vz + 0.6) / 1.25));
+    luma[i] = 0.28 + 0.72 * depthNorm;
     const inv = 1 / (Math.hypot(vx, vy, vz) || 1);
     nx[i] = vx * inv;
     ny[i] = vy * inv;

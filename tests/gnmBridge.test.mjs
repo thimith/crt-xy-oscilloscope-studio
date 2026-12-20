@@ -20,6 +20,7 @@ test('parseGnmBinaryPacket decodes GNM3 binary coordinate frames and reuses buff
   assert.equal(res1.target.is3D, true);
   assert.ok(Math.abs(res1.target.x[0] - 0.1) < 1e-6);
   assert.ok(Math.abs(res1.target.y[2] - -0.6) < 1e-6);
+  assert.ok(res1.target.luma[2] > res1.target.luma[0], 'Protruding +Z nose/front vertices receive higher luminance');
   assert.deepEqual(Array.from(res1.target.jump), [1, 0, 1]);
 
   // Second frame reuses typed arrays in place with zero reallocation

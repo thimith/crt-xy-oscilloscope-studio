@@ -137,10 +137,52 @@ def _chain_edges_greedy(edges: list[tuple[int, int]], max_points: int = 3800) ->
     return np.asarray(out_verts, dtype=np.int64), np.asarray(out_jumps, dtype=np.uint8)
 
 
+def _extract_all_mask_edges(quads: np.ndarray, vert_mask: np.ndarray) -> list[tuple[int, int]]:
+    """Extracts every unique quad wireframe edge whose endpoints lie inside `vert_mask`."""
+    edges: list[tuple[int, int]] = []
+    seen = set()
+    for q in quads:
+        vs = [int(q[0]), int(q[1]), int(q[2]), int(q[3])]
+        if not all(vert_mask[v] for v in vs):
+            continue
+        for i in range(4):
+            a, b = vs[i], vs[(i + 1) & 3]
+            e = (a, b) if a < b else (b, a)
+            if e not in seen:
+                seen.add(e)
+                edges.append(e)
+    return edges
+
+
+def _build_full_cloud_topology(v0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Orders all 17,821 GNM vertices into horizontal scanline bands for 3D clouds & Rutt-Etra."""
+    n = int(v0.shape[0])
+    ys = v0[:, 1]
+    xs = v0[:, 0]
+    row_bin = np.round((ys - ys.min()) / 0.0045).astype(np.int64)
+    # Boustrophedon ordering per horizontal slice keeps CRT beam retrace jumps short
+    order_keys = np.lexsort((np.where(row_bin % 2 == 1, -xs, xs), row_bin))
+    jumps = np.zeros(n, dtype=np.uint8)
+    sorted_rows = row_bin[order_keys]
+    jumps[0] = 1
+    if n > 1:
+        jumps[1:] = (sorted_rows[1:] != sorted_rows[:-1]).astype(np.uint8)
+    return order_keys.astype(np.int64), jumps
+
+
 def build_gnm_scope_topology(gnm: gnm_pytorch.GNM, detail: str = "clean") -> dict[str, Any]:
     """Builds ordered 3D vector contour vertex index chain + jump mask for GNM Head."""
     quads = np.asarray(gnm.quads, dtype=np.int64)
     v0 = gnm.template_vertex_positions.detach().cpu().numpy()
+
+    if detail == "full_cloud":
+        vert_indices, jumps = _build_full_cloud_topology(v0)
+        return {
+            "detail": detail,
+            "vert_indices": vert_indices,
+            "jumps": jumps,
+            "count": int(len(vert_indices)),
+        }
 
     edges: list[tuple[int, int]] = []
     # Core high-clarity facial features always included
@@ -165,7 +207,16 @@ def build_gnm_scope_topology(gnm: gnm_pytorch.GNM, detail: str = "clean") -> dic
     face_mask = build_group_mask(gnm, ["hockey_mask"])
     edges.extend(_extract_boundary_edges(quads, face_mask))
 
-    if detail == "full":
+    if detail == "dense_mesh":
+        # Complete dense quad topology across entire face, lips, eyes, teeth, and tongue
+        dense_mask = build_group_mask(
+            gnm,
+            ["hockey_mask", "upper_lip", "lower_lip", "eye_sockets", "irises", "pupils", "teeth", "tongue"],
+        )
+        edges.extend(_extract_all_mask_edges(quads, dense_mask))
+        edges.extend(_extract_boundary_edges(quads, build_group_mask(gnm, ["ears"])))
+        max_pts = 18000
+    elif detail == "full":
         head_mask = build_group_mask(gnm, ["skin_exterior"])
         edges.extend(_extract_contour_grid_edges(quads, v0, head_mask, stride=4, z_min=-0.12))
         edges.extend(_extract_boundary_edges(quads, build_group_mask(gnm, ["ears"])))
@@ -272,6 +323,8 @@ class GnmLiveEngine:
             "clean": build_gnm_scope_topology(self.gnm, "clean"),
             "minimal": build_gnm_scope_topology(self.gnm, "minimal"),
             "full": build_gnm_scope_topology(self.gnm, "full"),
+            "dense_mesh": build_gnm_scope_topology(self.gnm, "dense_mesh"),
+            "full_cloud": build_gnm_scope_topology(self.gnm, "full_cloud"),
         }
         self._id_zero = torch.zeros(1, self.gnm.identity_dim, dtype=torch.float32)
         self._tr_zero = torch.zeros(1, 3, dtype=torch.float32)
@@ -353,8 +406,9 @@ async def run_server(host: str, port: int) -> None:
     print(f"[GNM Bridge] Initializing Google GNM v4.0 OPENXR_HEAD...", flush=True)
     engine = GnmLiveEngine()
     print(
-        f"[GNM Bridge] Ready on ws://{host}:{port} | Points: clean={engine.topologies['clean']['count']}, "
-        f"minimal={engine.topologies['minimal']['count']}, full={engine.topologies['full']['count']}",
+        f"[GNM Bridge] Ready on ws://{host}:{port} | Points: minimal={engine.topologies['minimal']['count']}, "
+        f"clean={engine.topologies['clean']['count']}, full={engine.topologies['full']['count']}, "
+        f"dense_mesh={engine.topologies['dense_mesh']['count']}, full_cloud={engine.topologies['full_cloud']['count']}",
         flush=True,
     )
 
