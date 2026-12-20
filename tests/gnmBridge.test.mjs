@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGnmBinaryPacket } from '../public/gnmBridge.js';
+import { parseGnmBinaryPacket, GnmLiveClient } from '../public/gnmBridge.js';
 
 test('parseGnmBinaryPacket decodes GNM3 binary coordinate frames and reuses buffers cleanly', () => {
   const count = 3;
@@ -30,4 +30,23 @@ test('parseGnmBinaryPacket decodes GNM3 binary coordinate frames and reuses buff
   assert.strictEqual(res2.target, res1.target);
   assert.equal(res2.trackingActive, false);
   assert.ok(Math.abs(res2.target.x[0] - 0.77) < 1e-6);
+});
+
+test('GnmLiveClient.sendTrackingPose forwards blendshapes, pose, and exprGain cleanly', () => {
+  const sent = [];
+  const client = new GnmLiveClient();
+  client.connected = true;
+  client.ws = { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) };
+  client.sendTrackingPose({
+    blendshapes: { jawOpen: 0.72, cheekPuff: 0.55 },
+    pose: { pitch: 0.35, yaw: -0.2, roll: 0.1 },
+    exprGain: 1.9,
+    nowMs: 100
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'pose');
+  assert.equal(sent[0].blendshapes.jawOpen, 0.72);
+  assert.equal(sent[0].blendshapes.cheekPuff, 0.55);
+  assert.equal(sent[0].pose.pitch, 0.35);
+  assert.equal(sent[0].exprGain, 1.9);
 });

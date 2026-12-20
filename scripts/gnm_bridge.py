@@ -237,7 +237,55 @@ def build_gnm_scope_topology(gnm: gnm_pytorch.GNM, detail: str = "clean") -> dic
     }
 
 
-def _map_arkit_to_openxr(arkit: dict[str, float], exp_names: list[str]) -> np.ndarray:
+_SUBTLE_EXPRESSION_BOOST = {
+    "cheek_puff_l": 1.6,
+    "cheek_puff_r": 1.6,
+    "cheek_raiser_l": 1.6,
+    "cheek_raiser_r": 1.6,
+    "brow_lowerer_l": 1.7,
+    "brow_lowerer_r": 1.7,
+    "inner_brow_raiser_l": 1.65,
+    "inner_brow_raiser_r": 1.65,
+    "outer_brow_raiser_l": 1.65,
+    "outer_brow_raiser_r": 1.65,
+    "dimpler_l": 1.65,
+    "dimpler_r": 1.65,
+    "nose_wrinkler_l": 1.55,
+    "nose_wrinkler_r": 1.55,
+    "chin_raiser_b": 1.45,
+    "chin_raiser_t": 1.45,
+    "eyes_closed_l": 1.2,
+    "eyes_closed_r": 1.2,
+    "lid_tightener_l": 1.45,
+    "lid_tightener_r": 1.45,
+    "upper_lid_raiser_l": 1.5,
+    "upper_lid_raiser_r": 1.5,
+    "jaw_drop": 1.3,
+    "jaw_thrust": 1.5,
+    "jaw_sideways_left": 1.6,
+    "jaw_sideways_right": 1.6,
+    "lip_corner_puller_l": 1.4,
+    "lip_corner_puller_r": 1.4,
+    "lip_corner_depressor_l": 1.5,
+    "lip_corner_depressor_r": 1.5,
+    "lip_pucker_l": 1.45,
+    "lip_pucker_r": 1.45,
+    "lip_funneler_lb": 1.35,
+    "lip_funneler_lt": 1.35,
+    "lip_funneler_rb": 1.35,
+    "lip_funneler_rt": 1.35,
+    "lip_stretcher_l": 1.45,
+    "lip_stretcher_r": 1.45,
+    "lower_lip_depressor_l": 1.45,
+    "lower_lip_depressor_r": 1.45,
+    "upper_lip_raiser_l": 1.45,
+    "upper_lip_raiser_r": 1.45,
+}
+
+
+def _map_arkit_to_openxr(
+    arkit: dict[str, float], exp_names: list[str], expr_gain: float = 1.65
+) -> np.ndarray:
     """Maps 52 MediaPipe/ARKit blendshapes onto GNM's 68 OpenXR expression basis."""
     g = lambda k: float(arkit.get(k, 0.0))
 
@@ -280,7 +328,7 @@ def _map_arkit_to_openxr(arkit: dict[str, float], exp_names: list[str]) -> np.nd
         "lip_funneler_lt": g("mouthFunnel"),
         "lip_funneler_rb": g("mouthFunnel"),
         "lip_funneler_rt": g("mouthFunnel"),
-        "lips_toward": g("mouthClose"),
+        "lips_toward": g("mouthClose") * 0.65,
         "mouth_left": g("mouthLeft"),
         "mouth_right": g("mouthRight"),
         "dimpler_l": g("mouthDimpleLeft"),
@@ -289,6 +337,8 @@ def _map_arkit_to_openxr(arkit: dict[str, float], exp_names: list[str]) -> np.nd
         "lip_stretcher_r": g("mouthStretchRight"),
         "lip_pressor_l": g("mouthPressLeft"),
         "lip_pressor_r": g("mouthPressRight"),
+        "lip_tightener_l": g("mouthPressLeft") * 0.55 + g("mouthPucker") * 0.3,
+        "lip_tightener_r": g("mouthPressRight") * 0.55 + g("mouthPucker") * 0.3,
         "lip_suck_lb": g("mouthRollLower"),
         "lip_suck_rb": g("mouthRollLower"),
         "lip_suck_lt": g("mouthRollUpper"),
@@ -303,10 +353,12 @@ def _map_arkit_to_openxr(arkit: dict[str, float], exp_names: list[str]) -> np.nd
         "nose_wrinkler_r": g("noseSneerRight"),
         "tongue_out": g("tongueOut"),
     }
+    gain = max(0.2, min(4.0, float(expr_gain)))
     vec = np.zeros(len(exp_names), dtype=np.float32)
     for i, name in enumerate(exp_names):
         if name in raw_oxr:
-            vec[i] = min(1.3, max(0.0, raw_oxr[name]))
+            reg_boost = _SUBTLE_EXPRESSION_BOOST.get(name, 1.0)
+            vec[i] = min(2.4, max(0.0, raw_oxr[name] * gain * reg_boost))
     return vec
 
 
@@ -332,11 +384,17 @@ class GnmLiveEngine:
         self._rot_buf = torch.zeros(1, self.gnm.num_joints, 3, dtype=torch.float32)
         self.latest_arkit: dict[str, float] = {}
         self.latest_pose: tuple[float, float, float] = (0.0, 0.0, 0.0)  # pitch, yaw, roll rad
+        self.expr_gain: float = 1.65
         self.last_input_ts: float = 0.0
 
     def update_from_payload(self, msg: dict[str, Any]) -> None:
         if "blendshapes" in msg and isinstance(msg["blendshapes"], dict):
             self.latest_arkit = msg["blendshapes"]
+        if "exprGain" in msg:
+            try:
+                self.expr_gain = max(0.2, min(4.0, float(msg["exprGain"])))
+            except (TypeError, ValueError):
+                pass
         pose = msg.get("pose")
         if isinstance(pose, dict):
             self.latest_pose = (
@@ -348,10 +406,12 @@ class GnmLiveEngine:
 
     def evaluate_binary_frame(self, detail: str = "clean", now_sec: float = 0.0) -> bytes:
         topo = self.topologies.get(detail) or self.topologies["clean"]
-        active = (time.perf_counter() - self.last_input_ts) < 2.5 and bool(self.latest_arkit)
+        active = (time.perf_counter() - self.last_input_ts) < 2.5 and (
+            bool(self.latest_arkit) or any(abs(v) > 1e-4 for v in self.latest_pose)
+        )
 
         if active:
-            exp_np = _map_arkit_to_openxr(self.latest_arkit, self.exp_names)
+            exp_np = _map_arkit_to_openxr(self.latest_arkit, self.exp_names, self.expr_gain)
             pitch, yaw, roll = self.latest_pose
             # Eye joint rotation driven by gaze blendshapes
             g = lambda k: float(self.latest_arkit.get(k, 0.0))

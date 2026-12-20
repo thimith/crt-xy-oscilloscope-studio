@@ -156,14 +156,15 @@ export class GnmLiveClient {
     }
   }
 
-  sendTrackingPose({ blendshapes = null, pose = null, nowMs = performance.now() } = {}) {
+  sendTrackingPose({ blendshapes = null, pose = null, exprGain = 1.65, nowMs = performance.now() } = {}) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (nowMs - this.lastSendMs < 15) return; // Cap up to ~60Hz pose upstream
     this.lastSendMs = nowMs;
     this._sendJson({
       type: 'pose',
       blendshapes: blendshapes || {},
-      pose: pose || { pitch: 0, yaw: 0, roll: 0 }
+      pose: pose || { pitch: 0, yaw: 0, roll: 0 },
+      exprGain: Number(exprGain) || 1.65
     });
   }
 

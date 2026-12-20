@@ -170,6 +170,7 @@ async function createStudioWindow() {
     },
     {
       reloadMainWindow: () => {
+        stopGnmBridge();
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.reloadIgnoringCache();
         }
@@ -293,6 +294,7 @@ ipcMain.handle('desktop:installUpdate', async () => {
 });
 
 ipcMain.handle('desktop:reloadApp', () => {
+  stopGnmBridge();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.reloadIgnoringCache();
     return true;

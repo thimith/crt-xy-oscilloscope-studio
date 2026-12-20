@@ -74,6 +74,7 @@ const state = {
   glbAnimPlaying: true,
   glbSpeed: 1.0,
   gnmDetail: 'clean',
+  gnmExprGain: 1.65,
   viewerRatio: 'auto',
   meshSampleMode: 'wireframe',
   traceMode: 'edges',
@@ -716,7 +717,8 @@ const sliderSpecs = [
   ['bgVideoXSlider', 'bgVideoXVal', 'bgVideoX', (v) => fmtSignedDec(v)],
   ['bgVideoYSlider', 'bgVideoYVal', 'bgVideoY', (v) => fmtSignedDec(v)],
   ['bgVideoFeatherSlider', 'bgVideoFeatherVal', 'bgVideoFeather', (v) => fmtPctDec(v)],
-  ['glbSpeedSlider', 'glbSpeedVal', 'glbSpeed', (v) => `${fmtDec(v)}x`]
+  ['glbSpeedSlider', 'glbSpeedVal', 'glbSpeed', (v) => `${fmtDec(v)}x`],
+  ['gnmExprGainSlider', 'gnmExprGainVal', 'gnmExprGain', (v) => `${fmtDec(v)}x`]
 ];
 
 function syncAudioEngineFromState(s = state) {
@@ -4896,17 +4898,24 @@ function frame(nowMs) {
     tracker.cameraRunning
   ) {
     const bs = {};
+    for (const ch of FACE_BODY_CHANNELS) {
+      if (!ch.bipolar && (ch.category === 'mouth' || ch.category === 'eyes' || ch.category === 'face')) {
+        const v = trackingSignals[ch.id];
+        if (typeof v === 'number' && v > 0) bs[ch.id] = v;
+      }
+    }
     if (Array.isArray(tracker.latestFaceBlendshapes)) {
       for (const item of tracker.latestFaceBlendshapes) {
         if (item && item.categoryName) bs[item.categoryName] = item.score || 0;
       }
     }
-    const pitch = ((trackingSignals.headPitchAxis ?? 0.5) - 0.5) * 1.4;
+    const pitch = -((trackingSignals.headPitchAxis ?? 0.5) - 0.5) * 1.4;
     const yaw = -((trackingSignals.headYawAxis ?? 0.5) - 0.5) * 1.5;
     const roll = ((trackingSignals.headRollAxis ?? 0.5) - 0.5) * 1.2;
     gnmClient.sendTrackingPose({
       blendshapes: bs,
       pose: { pitch, yaw, roll },
+      exprGain: Number(runtimeState.gnmExprGain) || 1.65,
       nowMs
     });
     if (gnmClient.target && activeTarget !== gnmClient.target) {
