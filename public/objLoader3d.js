@@ -5,6 +5,7 @@
  */
 
 export const BUILTIN_3D_TARGETS = [
+  { id: '__gnm_live_face__', label: '3D: Google GNM Live Face (Webcam v4.0)' },
   { id: 'obj-cube', label: '3D Hypercube / Box Lattice (.OBJ)' },
   { id: 'obj-icosahedron', label: '3D Icosahedron Sphere (.OBJ)' },
   { id: 'obj-torus', label: '3D Torus Mesh (.OBJ)' },

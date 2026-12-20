@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureGnmBridgeRunning, stopGnmBridge } from './scripts/gnmLauncher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -63,7 +64,20 @@ function resolveRequestPath(urlPathname) {
 }
 
 export function createScopeServer() {
-  return http.createServer((req, res) => {
+  return http.createServer(async (req, res) => {
+    const cleanUrl = (req.url || '/').split('?')[0];
+    if (req.method === 'POST' && cleanUrl === '/api/gnm/start') {
+      try {
+        const result = await ensureGnmBridgeRunning({ rootDir: __dirname });
+        res.writeHead(result.ok ? 200 : 500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err?.message || 'GNM Bridge start failed' }));
+      }
+      return;
+    }
+
     const filePath = resolveRequestPath(req.url || '/');
     if (!filePath) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });

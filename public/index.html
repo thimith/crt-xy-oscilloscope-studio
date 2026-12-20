@@ -370,6 +370,22 @@
                   </div>
                 </div>
 
+                <div id="gnmLiveControls" class="glb-anim-card hidden">
+                  <div class="row-actions" style="justify-content:space-between;align-items:center;">
+                    <span id="gnmLiveStatus" class="mono-hint">Google GNM v4.0 · Ready</span>
+                    <button id="gnmConnectBtn" class="btn btn-accent btn-xs" type="button">Start Live GNM</button>
+                  </div>
+                  <label class="field-row" style="margin-top:4px;">
+                    <span>GNM Wireframe Detail</span>
+                    <select id="gnmDetailSelect" aria-label="GNM Detail Level">
+                      <option value="clean">Clean Vector (3,234 pts)</option>
+                      <option value="minimal">Minimal Contours (1,813 pts)</option>
+                      <option value="full">Full Cranium + Ribs (4,404 pts)</option>
+                    </select>
+                  </label>
+                  <div class="mono-hint" style="margin-top:3px;">Start Face/Body Camera Tracking to deform lips, eyes, brows &amp; jaw in real time.</div>
+                </div>
+
                 <label class="field-row">
                   <span>3D .OBJ Point Mapping Mode</span>
                   <select id="meshSampleModeSelect"></select>

@@ -47,6 +47,7 @@ import { FACTORY_PRESETS, ScopePresetStore, FaceRigStore } from './presets.js';
 import { FACE_BODY_CHANNELS, TRACKING_CATEGORIES, FaceBodyTracker, resolveTrackingChannel } from './faceBodyTracker.js';
 import { ParamModulator } from './paramModulator.js';
 import { MidiController } from './midiController.js';
+import { GnmLiveClient } from './gnmBridge.js';
 import {
   savePersistedAudioFile,
   loadPersistedAudioFile,
@@ -72,6 +73,7 @@ const state = {
   glbClipIdx: 0,
   glbAnimPlaying: true,
   glbSpeed: 1.0,
+  gnmDetail: 'clean',
   viewerRatio: 'auto',
   meshSampleMode: 'wireframe',
   traceMode: 'edges',
@@ -275,6 +277,10 @@ const dom = {
   glbAnimControls: document.getElementById('glbAnimControls'),
   glbAnimToggleBtn: document.getElementById('glbAnimToggleBtn'),
   glbClipSelect: document.getElementById('glbClipSelect'),
+  gnmLiveControls: document.getElementById('gnmLiveControls'),
+  gnmLiveStatus: document.getElementById('gnmLiveStatus'),
+  gnmConnectBtn: document.getElementById('gnmConnectBtn'),
+  gnmDetailSelect: document.getElementById('gnmDetailSelect'),
   presetConfirmModal: document.getElementById('presetConfirmModal'),
   presetConfirmTitle: document.getElementById('presetConfirmTitle'),
   presetConfirmMsg: document.getElementById('presetConfirmMsg'),
@@ -380,6 +386,43 @@ const renderer = new ScopeWebGL2Renderer(dom.scopeCanvas, MAX_BUFFER_VERTS);
 const tracker = new FaceBodyTracker();
 const modulator = new ParamModulator();
 const midi = new MidiController();
+const gnmClient = new GnmLiveClient();
+gnmClient.onStatusChange = (st) => {
+  if (dom.gnmLiveStatus) {
+    const modeLabel = st.trackingActive ? 'LIVE WEBCAM' : 'IDLE PREVIEW';
+    dom.gnmLiveStatus.textContent = st.connected
+      ? `GNM v4.0 · ${modeLabel} (${st.count || '...'} pts)`
+      : st.text;
+  }
+  if (dom.gnmConnectBtn) {
+    dom.gnmConnectBtn.textContent = st.connected ? 'Disconnect' : st.connecting ? 'Starting...' : 'Start Live GNM';
+  }
+};
+gnmClient.onFrame = (target, trackingActive) => {
+  if (state.targetId === '__gnm_live_face__' && activeTarget !== target) {
+    activeTarget = target;
+  }
+  if (dom.gnmLiveStatus && gnmClient.framesReceived % 20 === 1) {
+    const modeLabel = trackingActive ? 'LIVE WEBCAM' : 'IDLE PREVIEW';
+    dom.gnmLiveStatus.textContent = `GNM v4.0 · ${modeLabel} (${target.count} pts)`;
+  }
+};
+
+async function ensureGnmLiveConnected({ autoLaunch = true } = {}) {
+  if (gnmClient.connected || gnmClient.connecting) return;
+  if (autoLaunch) {
+    if (dom.gnmLiveStatus) dom.gnmLiveStatus.textContent = 'Starting Python GNM v4.0 Engine...';
+    try {
+      if (window.crtDesktop?.startGnmBridge) {
+        await window.crtDesktop.startGnmBridge();
+      } else {
+        await fetch('/api/gnm/start', { method: 'POST' });
+      }
+    } catch {}
+  }
+  gnmClient.setDetail(state.gnmDetail || 'clean');
+  gnmClient.connect();
+}
 const graticuleCtx = dom.graticuleCanvas.getContext('2d');
 const miniCtx = dom.miniScopeCanvas.getContext('2d');
 const faceOverlayCtx = dom.faceCamOverlay.getContext('2d');
@@ -470,6 +513,18 @@ function populateSelect(selectEl, items, value) {
 }
 
 function rebuildTargetGeometry() {
+  if (state.targetId === '__gnm_live_face__') {
+    ensureGnmLiveConnected();
+    if (gnmClient.target) {
+      activeTarget = gnmClient.target;
+      return;
+    }
+    activeTarget = compileMeshToScopeTarget(buildProcedural3DMesh('obj-icosahedron'), {
+      maxPoints: state.maxPoints,
+      meshSampleMode: state.meshSampleMode
+    });
+    return;
+  }
   if (state.uploadedGlb && state.targetId === '__uploaded_glb__') {
     activeTarget = compileGlbSceneToScopeTarget(state.uploadedGlb.scene, {
       maxPoints: state.maxPoints,
@@ -509,8 +564,10 @@ function redrawGraticule(renderState = state) {
   const w = dom.graticuleCanvas.width;
   const h = dom.graticuleCanvas.height;
   const imgLabel =
-    state.uploadedGlb && state.targetId === '__uploaded_glb__'
-      ? '3D-GLB'
+    state.targetId === '__gnm_live_face__'
+      ? 'GNM-3D-FACE'
+      : state.uploadedGlb && state.targetId === '__uploaded_glb__'
+        ? '3D-GLB'
       : state.uploadedObj && state.targetId === '__uploaded_obj__'
         ? '3D-OBJ'
         : state.uploadedImage && state.targetId === '__uploaded__'
@@ -1487,6 +1544,12 @@ async function handleImageFile(file, { skipPersist = false, silent = false } = {
 }
 
 function syncGlbAnimationControls() {
+  if (dom.gnmLiveControls) {
+    dom.gnmLiveControls.classList.toggle('hidden', state.targetId !== '__gnm_live_face__');
+  }
+  if (dom.gnmDetailSelect && state.gnmDetail) {
+    dom.gnmDetailSelect.value = state.gnmDetail;
+  }
   const glb = state.uploadedGlb;
   const active = Boolean(glb && state.targetId === '__uploaded_glb__');
   if (!dom.glbAnimControls) return;
@@ -3212,6 +3275,17 @@ function initUI() {
     redrawGraticule();
     refresh3dLibraryUi();
   });
+  dom.gnmConnectBtn?.addEventListener('click', () => {
+    if (gnmClient.connected) {
+      gnmClient.disconnect();
+    } else {
+      ensureGnmLiveConnected({ autoLaunch: true });
+    }
+  });
+  dom.gnmDetailSelect?.addEventListener('change', () => {
+    state.gnmDetail = dom.gnmDetailSelect.value || 'clean';
+    gnmClient.setDetail(state.gnmDetail);
+  });
   dom.glbAnimToggleBtn?.addEventListener('click', () => {
     state.glbAnimPlaying = !state.glbAnimPlaying;
     syncGlbAnimationControls();
@@ -4800,6 +4874,28 @@ function frame(nowMs) {
 
   // Real-time animated .GLB mesh update (transform hierarchy, skeletal skinning, morph targets)
   if (
+    state.targetId === '__gnm_live_face__' &&
+    gnmClient.connected &&
+    tracker.cameraRunning
+  ) {
+    const bs = {};
+    if (Array.isArray(tracker.latestFaceBlendshapes)) {
+      for (const item of tracker.latestFaceBlendshapes) {
+        if (item && item.categoryName) bs[item.categoryName] = item.score || 0;
+      }
+    }
+    const pitch = ((trackingSignals.headPitchAxis ?? 0.5) - 0.5) * 1.4;
+    const yaw = -((trackingSignals.headYawAxis ?? 0.5) - 0.5) * 1.5;
+    const roll = ((trackingSignals.headRollAxis ?? 0.5) - 0.5) * 1.2;
+    gnmClient.sendTrackingPose({
+      blendshapes: bs,
+      pose: { pitch, yaw, roll },
+      nowMs
+    });
+    if (gnmClient.target && activeTarget !== gnmClient.target) {
+      activeTarget = gnmClient.target;
+    }
+  } else if (
     state.uploadedGlb &&
     state.targetId === '__uploaded_glb__' &&
     state.uploadedGlb.scene.animations.length > 0 &&

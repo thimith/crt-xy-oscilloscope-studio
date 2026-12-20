@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, desktopCapturer, ipcMain, Menu, screen, session } from 'electron';
 import { startScopeServer } from '../server.mjs';
 import { initDesktopUpdater } from './updater.mjs';
+import { ensureGnmBridgeRunning, stopGnmBridge } from '../scripts/gnmLauncher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
@@ -309,6 +310,14 @@ ipcMain.handle('desktop:moveProjectorToExternalDisplay', () => {
   projectorWindow.setBounds(ext.bounds);
   projectorWindow.setFullScreen(true);
   return true;
+});
+
+ipcMain.handle('desktop:startGnmBridge', () => {
+  return ensureGnmBridgeRunning({ rootDir: path.resolve(__dirname, '..') });
+});
+
+app.on('will-quit', () => {
+  stopGnmBridge();
 });
 
 app.whenReady().then(createStudioWindow);

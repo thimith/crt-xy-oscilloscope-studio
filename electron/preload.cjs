@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('crtDesktop', {
   installUpdate: () => ipcRenderer.invoke('desktop:installUpdate'),
   reloadApp: () => ipcRenderer.invoke('desktop:reloadApp'),
   moveProjectorToExternalDisplay: () => ipcRenderer.invoke('desktop:moveProjectorToExternalDisplay'),
+  startGnmBridge: () => ipcRenderer.invoke('desktop:startGnmBridge'),
   onUpdateStatus: (cb) => {
     const handler = (_ev, payload) => cb(payload);
     ipcRenderer.on('desktop:updateStatus', handler);
