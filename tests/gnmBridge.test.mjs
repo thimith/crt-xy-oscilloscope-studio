@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGnmBinaryPacket, GnmLiveClient } from '../public/gnmBridge.js';
+import { parseGnmBinaryPacket, GnmLiveClient, mirrorBlendshapesLR } from '../public/gnmBridge.js';
 
 test('parseGnmBinaryPacket decodes GNM3 binary coordinate frames and reuses buffers cleanly', () => {
   const count = 3;
@@ -49,4 +49,38 @@ test('GnmLiveClient.sendTrackingPose forwards blendshapes, pose, and exprGain cl
   assert.equal(sent[0].blendshapes.cheekPuff, 0.55);
   assert.equal(sent[0].pose.pitch, 0.35);
   assert.equal(sent[0].exprGain, 1.9);
+
+  client.sendTrackingPose({
+    blendshapes: { mouthLeft: 0.8, jawLeft: 0.6, mouthSmileRight: 0.9, jawOpen: 0.5 },
+    pose: { pitch: 0, yaw: 0, roll: 0 },
+    mirrorLR: true,
+    nowMs: 200
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].blendshapes.mouthRight, 0.8);
+  assert.equal(sent[1].blendshapes.jawRight, 0.6);
+  assert.equal(sent[1].blendshapes.mouthSmileLeft, 0.9);
+  assert.equal(sent[1].blendshapes.mouthLeft, undefined);
+  assert.equal(sent[1].blendshapes.jawOpen, 0.5);
+});
+
+test('mirrorBlendshapesLR swaps all Left/Right ARKit keys while preserving centered channels', () => {
+  const mirrored = mirrorBlendshapesLR({
+    mouthLeft: 0.7,
+    mouthRight: 0.1,
+    eyeBlinkLeft: 0.9,
+    browDownRight: 0.4,
+    eyeLookInLeft: 0.3,
+    cheekPuff: 0.6,
+    tongueOut: 0.25
+  });
+  assert.deepEqual(mirrored, {
+    mouthRight: 0.7,
+    mouthLeft: 0.1,
+    eyeBlinkRight: 0.9,
+    browDownLeft: 0.4,
+    eyeLookInRight: 0.3,
+    cheekPuff: 0.6,
+    tongueOut: 0.25
+  });
 });

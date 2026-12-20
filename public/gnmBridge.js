@@ -156,13 +156,20 @@ export class GnmLiveClient {
     }
   }
 
-  sendTrackingPose({ blendshapes = null, pose = null, exprGain = 1.65, nowMs = performance.now() } = {}) {
+  sendTrackingPose({
+    blendshapes = null,
+    pose = null,
+    exprGain = 1.65,
+    mirrorLR = false,
+    nowMs = performance.now()
+  } = {}) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (nowMs - this.lastSendMs < 15) return; // Cap up to ~60Hz pose upstream
     this.lastSendMs = nowMs;
+    const bs = mirrorLR ? mirrorBlendshapesLR(blendshapes) : blendshapes || {};
     this._sendJson({
       type: 'pose',
-      blendshapes: blendshapes || {},
+      blendshapes: bs,
       pose: pose || { pitch: 0, yaw: 0, roll: 0 },
       exprGain: Number(exprGain) || 1.65
     });
@@ -184,4 +191,23 @@ export class GnmLiveClient {
       text
     });
   }
+}
+
+/**
+ * Swap Left <-> Right ARKit blendshape keys so expressions align with a
+ * self-view mirrored webcam feed.
+ */
+export function mirrorBlendshapesLR(blendshapes) {
+  if (!blendshapes || typeof blendshapes !== 'object') return {};
+  const out = {};
+  for (const [key, val] of Object.entries(blendshapes)) {
+    if (key.endsWith('Left')) {
+      out[`${key.slice(0, -4)}Right`] = val;
+    } else if (key.endsWith('Right')) {
+      out[`${key.slice(0, -5)}Left`] = val;
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
 }

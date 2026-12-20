@@ -75,6 +75,7 @@ const state = {
   glbSpeed: 1.0,
   gnmDetail: 'clean',
   gnmExprGain: 1.65,
+  gnmMirrorLR: true,
   viewerRatio: 'auto',
   meshSampleMode: 'wireframe',
   traceMode: 'edges',
@@ -282,6 +283,7 @@ const dom = {
   gnmLiveStatus: document.getElementById('gnmLiveStatus'),
   gnmConnectBtn: document.getElementById('gnmConnectBtn'),
   gnmDetailSelect: document.getElementById('gnmDetailSelect'),
+  gnmMirrorToggle: document.getElementById('gnmMirrorToggle'),
   presetConfirmModal: document.getElementById('presetConfirmModal'),
   presetConfirmTitle: document.getElementById('presetConfirmTitle'),
   presetConfirmMsg: document.getElementById('presetConfirmMsg'),
@@ -820,6 +822,7 @@ function syncAllControlsFromState() {
   }
 
   dom.targetSelect.value = state.targetId;
+  if (dom.gnmMirrorToggle) dom.gnmMirrorToggle.checked = state.gnmMirrorLR !== false;
   dom.meshSampleModeSelect.value = state.meshSampleMode;
   dom.traceModeSelect.value = state.traceMode;
   dom.invertImageToggle.checked = Boolean(state.invertImage);
@@ -3300,6 +3303,9 @@ function initUI() {
     state.gnmDetail = dom.gnmDetailSelect.value || 'clean';
     gnmClient.setDetail(state.gnmDetail);
   });
+  dom.gnmMirrorToggle?.addEventListener('change', () => {
+    state.gnmMirrorLR = dom.gnmMirrorToggle.checked;
+  });
   dom.glbAnimToggleBtn?.addEventListener('click', () => {
     state.glbAnimPlaying = !state.glbAnimPlaying;
     syncGlbAnimationControls();
@@ -4916,6 +4922,7 @@ function frame(nowMs) {
       blendshapes: bs,
       pose: { pitch, yaw, roll },
       exprGain: Number(runtimeState.gnmExprGain) || 1.65,
+      mirrorLR: state.gnmMirrorLR !== false,
       nowMs
     });
     if (gnmClient.target && activeTarget !== gnmClient.target) {
